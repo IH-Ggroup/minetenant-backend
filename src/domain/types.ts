@@ -21,6 +21,33 @@ export type PurchaseSource = 'web' | 'minecraft';
 export type Timestamp = string | Date | null;
 export type UserRole = 'buyer' | 'seller';
 
+/** Canonical lowercase UUID values stored for Minecraft account linking. */
+export type MinecraftUuid = string & { readonly __brand: 'MinecraftUuid' };
+/** UUID v4 used to look up a one-time link code. */
+export type MinecraftLinkCodeId = string & {
+  readonly __brand: 'MinecraftLinkCodeId';
+};
+/** SHA-256 digest stored as exactly 32 binary bytes, never as a raw code. */
+export type MinecraftLinkCodeHash = Uint8Array & {
+  readonly __brand: 'MinecraftLinkCodeHash';
+};
+export type MinecraftLinkTimestamp = string | Date;
+
+export interface MinecraftLinkRow {
+  user_id: string;
+  minecraft_uuid: MinecraftUuid;
+  created_at: MinecraftLinkTimestamp;
+}
+
+export interface MinecraftLinkCodeRow {
+  code_id: MinecraftLinkCodeId;
+  user_id: string;
+  code_hash: MinecraftLinkCodeHash;
+  expires_at: MinecraftLinkTimestamp;
+  consumed_at: MinecraftLinkTimestamp | null;
+  created_at: MinecraftLinkTimestamp;
+}
+
 /** Transitional auth row used only by username-based session endpoints. */
 export interface SessionUserRow {
   user_id: string;

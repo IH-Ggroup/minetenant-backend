@@ -222,7 +222,7 @@ async function verifySchema(db: MigrationExecutor): Promise<void> {
 }
 
 export const buildJobsMigration: Migration = {
-  version: '0004_build_jobs',
+  version: '0005_build_jobs',
   async preflight(db) {
     if (await tableExists(db)) await verifySchema(db);
   },

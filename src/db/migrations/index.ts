@@ -2,7 +2,8 @@ import { initialSchemaMigration } from './0000-initial-schema.js';
 import { entityIdColumnsMigration } from './0001-entity-id-columns.js';
 import { productStatusMigration } from './0002-product-status.js';
 import { usernameAuthMigration } from './0003-username-auth.js';
-import { buildJobsMigration } from './0004-build-jobs.js';
+import { minecraftLinkSchemaMigration } from './0004-minecraft-link-schema.js';
+import { buildJobsMigration } from './0005-build-jobs.js';
 
 export { initialSchemaMigration } from './0000-initial-schema.js';
 export {
@@ -16,7 +17,8 @@ export {
   productStatusMigration,
 } from './0002-product-status.js';
 export { usernameAuthMigration } from './0003-username-auth.js';
-export { buildJobsMigration } from './0004-build-jobs.js';
+export { minecraftLinkSchemaMigration } from './0004-minecraft-link-schema.js';
+export { buildJobsMigration } from './0005-build-jobs.js';
 export {
   MigrationRunnerError,
   assertMigrationsCurrent,
@@ -33,5 +35,6 @@ export const migrations = [
   entityIdColumnsMigration,
   productStatusMigration,
   usernameAuthMigration,
+  minecraftLinkSchemaMigration,
   buildJobsMigration,
 ] as const;

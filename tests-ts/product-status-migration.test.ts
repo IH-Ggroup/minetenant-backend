@@ -23,6 +23,8 @@ const APPLICATION_TABLES = [
   'products',
   'stores',
   'hono_rate_limits',
+  'minecraft_links',
+  'minecraft_link_codes',
   'users',
   'schema_migrations',
 ] as const;
@@ -708,7 +710,8 @@ describe('0002 product status migration', () => {
         appliedVersions: [
           '0002_product_status',
           '0003_username_auth',
-          '0004_build_jobs',
+          '0004_minecraft_link_schema',
+          '0005_build_jobs',
         ],
       });
       await expect(productStatusMigration.verify(test.db)).resolves.toBe(
