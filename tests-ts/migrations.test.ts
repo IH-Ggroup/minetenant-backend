@@ -31,6 +31,7 @@ const TEST_DATABASE = 'minetenant_test';
 const VALID_MIGRATION_HASH =
   '$2b$04$li0g2OT/y7U.0JQbXnC3euNhv2yFedgp/gBodO383UCSuOkZ3Var2';
 const APPLICATION_TABLES = [
+  'minecraft_build_jobs',
   'users',
   'stores',
   'products',
@@ -109,6 +110,7 @@ async function dropAllTables(db: Database): Promise<void> {
   await dropViews(db, TEST_VIEWS);
   await dropTables(db, [
     ...TEST_TABLES,
+    'minecraft_build_jobs',
     'product_status_migration_request_audit',
     'product_status_migration_product_audit',
     'purchase_transactions',
@@ -166,6 +168,7 @@ async function expectRows(
 
 async function applicationSnapshot(db: Database) {
   const orderBy = {
+    minecraft_build_jobs: 'build_job_id',
     users: 'user_id',
     stores: 'store_id',
     products: 'product_id',

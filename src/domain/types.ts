@@ -87,6 +87,35 @@ export interface TransactionRow {
   updated_at?: Timestamp;
 }
 
+export type BuildJobStatus = 'pending' | 'leased' | 'completed' | 'failed';
+export type BuildJobFailureCode =
+  | 'TEMPLATE_NOT_AVAILABLE'
+  | 'PLOT_NOT_REGISTERED'
+  | 'PLOT_NOT_READY'
+  | 'WORLD_APPLY_FAILED'
+  | 'SERVER_STATE_CONFLICT'
+  | 'LEASE_RETRY_EXHAUSTED';
+
+export interface BuildJobRow {
+  build_job_id: string;
+  store_id: string;
+  job_kind: 'initial_build' | 'level_upgrade';
+  target_level: number;
+  template_id: 'minetenant:store/lv1' | 'minetenant:store/lv2_upgrade';
+  trigger_kind: 'initial_listing' | 'manual_request';
+  trigger_request_id: string;
+  status: BuildJobStatus;
+  lease_token_hash: Buffer | null;
+  lease_expires_at: Timestamp;
+  attempt_count: number;
+  retry_count: number;
+  failure_code: BuildJobFailureCode | null;
+  completed_at: Timestamp;
+  failed_at: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
 export interface CreateProductInput {
   requestId: string;
   sellerId: string;
