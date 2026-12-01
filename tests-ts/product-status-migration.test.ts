@@ -22,6 +22,8 @@ const APPLICATION_TABLES = [
   'products',
   'stores',
   'hono_rate_limits',
+  'minecraft_links',
+  'minecraft_link_codes',
   'users',
   'schema_migrations',
 ] as const;
@@ -704,7 +706,11 @@ describe('0002 product status migration', () => {
       ).toEqual([]);
 
       await expect(runMigrations(test.db, migrations)).resolves.toEqual({
-        appliedVersions: ['0002_product_status', '0003_username_auth'],
+        appliedVersions: [
+          '0002_product_status',
+          '0003_username_auth',
+          '0004_minecraft_link_schema',
+        ],
       });
       await expect(productStatusMigration.verify(test.db)).resolves.toBe(
         undefined,
@@ -1382,6 +1388,9 @@ describe('0002 product status migration', () => {
       checks.map(({ constraintName }) => constraintName).toSorted(),
     ).toEqual(
       [
+        'minecraft_link_codes_code_id_format_check',
+        'minecraft_link_codes_timestamps_check',
+        'minecraft_links_uuid_format_check',
         'products_category_check',
         'products_deleted_status_check',
         'products_listing_request_fingerprint_check',
