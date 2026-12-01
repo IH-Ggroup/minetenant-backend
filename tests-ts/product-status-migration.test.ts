@@ -705,7 +705,11 @@ describe('0002 product status migration', () => {
       ).toEqual([]);
 
       await expect(runMigrations(test.db, migrations)).resolves.toEqual({
-        appliedVersions: ['0002_product_status', '0003_username_auth'],
+        appliedVersions: [
+          '0002_product_status',
+          '0003_username_auth',
+          '0004_build_jobs',
+        ],
       });
       await expect(productStatusMigration.verify(test.db)).resolves.toBe(
         undefined,
@@ -1377,7 +1381,8 @@ describe('0002 product status migration', () => {
            ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
           AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
         WHERE tc.constraint_schema = DATABASE()
-          AND tc.constraint_type = 'CHECK'`,
+          AND tc.constraint_type = 'CHECK'
+          AND tc.table_name IN ('products', 'purchase_transactions')`,
     );
     expect(
       checks.map(({ constraintName }) => constraintName).toSorted(),
