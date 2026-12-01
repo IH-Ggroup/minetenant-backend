@@ -19,6 +19,8 @@ camelCaseで返します。
 > Fabric専用APIの認証はB-CONTRACT-03で確定し、B-MC-AUTH-01 #62で実装する契約です。
 > ローカルでHonoへ直接接続するMinecraft routeにはFabric Dedicated Server認証が必要です。
 > 現在の公開モードとFront WorkerではMinecraft routeを公開しません。
+> Minecraftの商品閲覧・購入・結果照会はB-CONTRACT-05で確定した最終契約です。実装Issueでは
+> 本文のpath、認証境界、DTO、status、error codeを変更せずに接続します。
 > Minecraft建築jobはB-CONTRACT-06で確定した最終契約です。points由来の論理levelとworldへ
 > 適用済みの建築levelを分け、増築は店主の明示操作で開始します。
 
@@ -48,8 +50,8 @@ DBの列・制約・移行規則は[`database.md`](./database.md)を参照して
 - [店舗・取引](#店舗)
 - [Webフロント接続例](#webフロントの接続例)
 - [Minecraftアカウント連携](#webアカウントとminecraft-uuidの連携)
+- [Minecraft商品閲覧・購入](#minecraft商品閲覧購入)
 - [Minecraft建築job](#minecraft建築job)
-- [Fabric API](#fabric商品一覧)
 
 ## 共通仕様
 
@@ -776,7 +778,7 @@ type Product = {
 作りません。Dashboardの内部集計は物理`stock`を削除する前に新規Issue
 [B-DASHBOARD-PRODUCT-01 (#92)](https://github.com/IH-Ggroup/minetenant-backend/issues/92)で移行します。
 Minecraft APIの認証は「Fabric Dedicated Server認証」を正本とし、商品閲覧・購入の最終pathは
-B-CONTRACT-05以降で扱います。
+[Minecraft商品閲覧・購入](#minecraft商品閲覧購入)を正本とします。
 
 ## 商品一覧
 
@@ -1216,10 +1218,11 @@ GET /api/v1/stores/store-mine/dashboard
 `level`と`points`から作る読み取り専用の公開GETです。認証は不要で、呼び出してもpointsやlevelを
 変更しません。存在しないStoreには404を返します。Storeとdashboardも同じ共通計算を利用します。
 
-このpathは`storeId`を知っているWeb向けの公開GETです。Fabric Serverの認証は
-「Fabric Dedicated Server認証」を正本とします。接続中playerのMinecraft UUIDからStoreを解決する
-Fabric Server向けpathと未連携時のerrorは、Minecraft連携・商品APIの契約Issueで確定します。
-MODはowner限定dashboardを流用したり、UUID用pathを推測したりしません。
+このpathは`storeId`を知っているWebとFabric Serverが利用する公開GETです。商品閲覧で使う`storeId`は、
+[Mod #39](https://github.com/IH-Ggroup/minetenant-mod/issues/39)のServer registryがdimensionとblock位置から
+解決します。Clientの申告やMinecraft UUIDだけから店舗を決めません。接続中player自身の店舗成長を
+UUIDから取得する契約は商品閲覧・購入とは別の責務であり、このpathには含めません。MODはowner限定
+dashboardや未定義のUUID用pathを推測して使いません。
 
 ```ts
 type StoreGrowth = {
@@ -1508,19 +1511,20 @@ Fabric認証middlewareはroute groupの先頭で、body parse、利用者や商�
 
 ### 保護するpath
 
-methodに関係なく`/api/v1/minecraft/`で始まるすべてのpathを保護します。確定済みの対象は
+methodに関係なく`/api/v1/minecraft/`で始まるすべてのpathを保護します。確定契約で使うpathは
 次のとおりです。
 
-| Method | path                                       | 用途              |
-| ------ | ------------------------------------------ | ----------------- |
-| GET    | `/api/v1/minecraft/catalog`                | Fabric商品一覧    |
-| POST   | `/api/v1/minecraft/purchases`              | Fabricからの購入  |
-| POST   | `/api/v1/minecraft/links/consume`          | Webアカウント連携 |
-| POST   | `/api/v1/minecraft/build-jobs/claim`       | 建築job claim     |
-| POST   | `/api/v1/minecraft/build-jobs/{jobId}/ack` | 建築結果ACK       |
+| Method | path                                               | 用途              |
+| ------ | -------------------------------------------------- | ----------------- |
+| POST   | `/api/v1/minecraft/links/consume`                  | Webアカウント連携 |
+| GET    | `/api/v1/minecraft/stores/{storeId}/products`      | 店舗別商品一覧    |
+| POST   | `/api/v1/minecraft/purchases`                      | Minecraft購入     |
+| GET    | `/api/v1/minecraft/purchases/requests/{requestId}` | 購入結果照会      |
+| POST   | `/api/v1/minecraft/build-jobs/claim`               | 建築job claim     |
+| POST   | `/api/v1/minecraft/build-jobs/{jobId}/ack`         | 建築結果ACK       |
 
-アカウント連携や建築jobなどの後続Issueで追加するMinecraft routeも同じprefixの下へ置き、個別の
-認証付け忘れが起きないようroute group単位で保護します。`/up`、`/api/hello`、
+後続Issueで追加するMinecraft routeも同じprefixの下へ置き、個別の認証付け忘れが起きないようroute group
+単位で保護します。`/up`、`/api/hello`、
 `/api/v1/auth/**`、およびその他のWeb APIはFabric認証の対象外です。
 
 ### 資格情報
@@ -1616,6 +1620,10 @@ Webの発行・状態照会は内部sessionの`user_id`を使い、requestへuse
 passwordを含めません。Fabric Serverのconsumeは「Fabric Dedicated Server認証」が必須で、
 Client JARからHonoへ直接送信しません。UUIDはServerが接続中playerから取得した
 `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`形式の小文字文字列だけを受け付けます。
+
+Web用の`POST /api/v1/minecraft-links/codes`と`GET /api/v1/minecraft-links/codes/{codeId}`は、Front
+WorkerとBackend `src/app.ts`の公開モードallowlistへ同時に追加します。動的部分はlowercase hyphen形式の
+UUID v4だけを許可し、`/api/v1/minecraft/**`はどちらの公開allowlistにも含めません。
 
 1ユーザー1UUID・1UUID1ユーザーです。すでに連携済みのユーザーへ新しいcodeを発行せず、
 consumeでも既存linkを別UUIDへ上書きしません。連携解除・UUID変更・管理者による再連携は別機能とし、
@@ -1775,6 +1783,266 @@ Fabric認証の後、(1) body形式、(2) codeの存在、(3) 使用済み、(4)
 - rollback: SQL失敗でlinkと`consumed_at`を両方rollbackし、再発行失敗で旧codeの期限も変更しない。
 - 秘密境界: Web・Client JAR・response・logにFabric token、code hash、UUID全値を出さない。
 
+## Minecraft商品閲覧・購入
+
+この節はB-CONTRACT-05のAPI正本です。Minecraft ClientはHonoへ直接接続しません。店舗閲覧ではFabric
+Dedicated Serverが右クリックされたmarkerのdimensionとblock位置から`storeId`を解決し、Clientは
+Serverから受け取った`storeId`で商品一覧を要求します。Serverは要求時にもregistryとplayerの操作対象を
+再検証します。購入ではClientから`productId`と購入操作ごとの`requestId`を受け、Serverが接続中playerの
+UUIDを取得してHonoへ送ります。価格、seller、buyer、商品状態、購入元はClientの申告を使いません。
+
+```mermaid
+sequenceDiagram
+  participant Client as Minecraft Client
+  participant Server as Fabric Server
+  participant API as Hono API
+  participant DB as MySQL
+  Client->>Server: 登録markerを右クリック
+  Server->>Server: dimension・block位置からstoreIdを解決
+  Server-->>Client: 解決済みstoreId
+  Client->>Server: 商品一覧要求 + storeId
+  Server->>Server: registry・操作対象を再検証
+  Server->>API: GET 店舗別商品一覧 + Bearer
+  API-->>Server: MinecraftProductSummary[]
+  Server-->>Client: 最小商品一覧packet
+  Client->>Server: productId
+  Server->>API: GET 公開商品詳細
+  API-->>Server: Product
+  Server-->>Client: 最小商品詳細packet
+  Client->>Server: productId + requestId
+  Server->>API: POST 購入 + Bearer + 接続UUID
+  API->>DB: link解決・商品lock・購入commit
+  API-->>Server: MinecraftPurchase
+  Server-->>Client: 購入結果
+```
+
+### リポジトリ間の境界
+
+- FrontとWebブラウザは`/api/v1/minecraft/**`を呼ばない。Front Workerもこのprefixを公開しない。
+- 商品詳細だけはFrontと共通の公開`GET /api/v1/products/{productId}`を使う。
+- Fabric tokenとHono接続先はDedicated Serverだけが保持し、Client packetやClient JARへ含めない。
+- `storeId`はMod #39のServer registryからClientへ通知する。看板の文字やClient packetの値だけを信用せず、
+  一覧要求時にもregistryと操作対象を再検証する。
+- ServerからClientへ返す商品は一覧5 field、詳細9 fieldに限定する。
+- UUIDはJava `UUID#toString()`のlowercase hyphen形式で、Serverが接続情報から取得する。
+
+購入と結果照会では、Serverが取得したUUIDを次のheaderへ設定します。Clientから同名headerやUUID文字列を
+受け取らず、Server内で上書きします。
+
+```http
+X-MineTenant-Player-UUID: 7e780d76-3a6c-4c68-a88f-9c379ba38fef
+```
+
+Server registryが解決してClientへ通知する`storeId`とClientから受ける`productId`は英数字・hyphen・
+underscoreの1〜64文字です。新規購入の`requestId`は共通仕様どおり`[A-Za-z0-9._:-]{1,100}`で、
+UUID v4を推奨し、結果が確定するまで同じ値を保持します。IDを別商品や別playerの操作へ使い回しません。
+保存済みの形式外`requestId`には、後述するgrandfather規則を適用します。
+
+### 店舗別商品一覧
+
+```http
+GET /api/v1/minecraft/stores/{storeId}/products
+Authorization: Bearer <MINETENANT_FABRIC_SERVER_TOKEN>
+```
+
+指定店舗が存在する場合は、soft deleteされていない`available`と`sold`を返します。別店舗の商品を
+混ぜません。購入可能な商品を先、同じstatus内は`created_at DESC, product_id ASC`で並べ、最大256件です。
+商品が0件の店舗は`200 { "data": [] }`、存在しない店舗は404です。Clientから受け取った`storeId`は
+Server registryと操作対象を再検証し、一致した値だけをpathに使用します。
+
+```json
+{
+  "data": [
+    {
+      "id": "product-toolbag",
+      "storeId": "store-mine",
+      "name": "冒険者のツールバッグ",
+      "price": 3200,
+      "status": "available"
+    }
+  ]
+}
+```
+
+```ts
+type MinecraftProductSummary = {
+  id: string;
+  storeId: string;
+  name: string;
+  price: number;
+  status: 'available' | 'sold';
+};
+```
+
+現行の`GET /api/v1/minecraft/catalog`は全店舗を返す開発互換pathです。新しいconsumerは使用せず、
+Backend #66とMod #40が店舗別pathへ接続した後に削除します。Webの`GET /products`へ置き換えるのではなく、
+Server認証付きの店舗別pathへ移行します。
+
+### 商品詳細
+
+```http
+GET /api/v1/products/{productId}
+```
+
+この1本だけはWebと共通の公開GETで、Cookie、CSRF、Fabric tokenは不要です。Front Workerもこのpathを
+転送します。Honoは共通の`Product` DTOを返し、Fabric ServerがClientへ送る前に次の9 fieldだけへ
+変換します。Hono responseに含まれる`sellerId`と`createdAt`はClient packetへ含めません。
+
+```ts
+type MinecraftProductDetail = {
+  id: string;
+  storeId: string;
+  name: string;
+  description: string;
+  price: number;
+  status: 'available' | 'sold';
+  category: ProductCategory;
+  theme: ProductTheme;
+  emoji: string;
+};
+```
+
+`available`と`sold`はどちらも200で最新状態を返し、存在しない商品とsoft delete済み商品は同じ404です。
+この公開GETの404は共通仕様どおり`{ "message": "商品が見つかりません。" }`だけを返し、`code`は
+追加しません。GETは商品、取引、店舗pointsを更新しません。購入確認画面を開けるのは`available`だけで、
+確認画面を開いた後も購入POST時のDB状態を最終判定にします。
+
+### Minecraft購入
+
+```http
+POST /api/v1/minecraft/purchases
+Authorization: Bearer <MINETENANT_FABRIC_SERVER_TOKEN>
+X-MineTenant-Player-UUID: 7e780d76-3a6c-4c68-a88f-9c379ba38fef
+Content-Type: application/json
+```
+
+```json
+{
+  "productId": "product-toolbag",
+  "requestId": "74e4951d-b909-4a9f-9db2-b1555b750b4f"
+}
+```
+
+bodyは`productId`と`requestId`の2 fieldだけです。`buyerId`、`source`、`sellerId`、`price`、
+`status`、`minecraftUuid`を含む未知fieldは422で拒否します。HonoはheaderのUUIDを
+`minecraft_links.minecraft_uuid`で検索し、対応する内部`user_id`をbuyerにします。購入元は
+`minecraft`へ固定し、商品行からseller・販売店舗・金額・最新状態を取得します。
+
+初回成功は201、同じUUID・商品・`requestId`の再送は200で、どちらも同じ
+`MinecraftPurchase`を返します。
+
+保存済みの形式外`requestId`には共通のgrandfather規則を適用します。headerとbodyのfield・型・長さを
+検証してUUIDからbuyerを解決した後、新規IDの正規表現を検証する前に未加工の`requestId`でTransactionを
+検索します。同じbuyer・商品・`source='minecraft'`なら200、いずれかが違えば409
+`REQUEST_ID_CONFLICT`、既存行がなければ422として新しいTransactionを作りません。
+
+```json
+{
+  "data": {
+    "id": "transaction-example",
+    "requestId": "74e4951d-b909-4a9f-9db2-b1555b750b4f",
+    "productId": "product-toolbag",
+    "amount": 3200,
+    "status": "paid",
+    "createdAt": "2026-11-25T07:00:00.000000Z"
+  }
+}
+```
+
+```ts
+type MinecraftPurchase = {
+  id: string;
+  requestId: string;
+  productId: string;
+  amount: number;
+  status: 'paid' | 'shipping' | 'complete';
+  createdAt: string;
+};
+```
+
+Productの`sold`化、Transaction作成、buyer店舗への50 points、販売店舗への100 pointsはWeb購入と同じ
+DB transactionで確定します。同じ`requestId`の再送では商品状態・Transaction・pointsを更新しません。
+WebとMinecraftが別の`requestId`で同じ商品を同時購入した場合も成功は1件だけです。
+
+### Minecraft購入結果照会
+
+購入POSTのresponseがtimeoutや切断で不明になった場合は、新しい購入を作らず、同じUUIDと
+`requestId`で結果を照会します。
+
+```http
+GET /api/v1/minecraft/purchases/requests/{requestId}
+Authorization: Bearer <MINETENANT_FABRIC_SERVER_TOKEN>
+X-MineTenant-Player-UUID: 7e780d76-3a6c-4c68-a88f-9c379ba38fef
+```
+
+UUIDから解決したbuyer、pathの`requestId`、`source='minecraft'`が同じTransactionだけを200で返します。
+responseは購入POSTと同じ`MinecraftPurchase`です。他人の`requestId`と存在しない`requestId`は同じ404にし、
+取引の存在やbuyerを推測できないようにします。GETはProduct、Transaction、店舗pointsを更新しません。
+
+pathには`encodeURIComponent(requestId)`を使います。URL decode後の未加工文字列が1〜255文字なら、
+新規IDの正規表現に合わない保存済みIDも値を変更せず検索します。結果照会はTransactionを作らないため、
+形式外という理由だけで422にせず、本人のMinecraft購入と一致すれば200、一致しなければ404です。
+
+POSTがまだ処理中の場合も、commit前のTransactionは見えないため404になり得ます。結果不明時は有限回の
+backoff付きGETを行い、それでも不明なら同じbody・同じ`requestId`でPOSTを再送します。新しい
+`requestId`へ切り替えません。
+
+### errorと判定順
+
+| Status | code                                  | 条件                                             |
+| -----: | ------------------------------------- | ------------------------------------------------ |
+|    401 | `FABRIC_AUTHENTICATION_FAILED`        | Fabric資格情報なし・不一致                       |
+|    404 | `MINECRAFT_STORE_NOT_FOUND`           | 店舗別一覧の店舗が存在しない                     |
+|    409 | `MINECRAFT_ACCOUNT_NOT_LINKED`        | 接続UUIDがWebアカウントへ未連携                  |
+|    404 | `PRODUCT_NOT_FOUND`                   | Minecraft購入対象が存在しない・soft delete済み   |
+|    422 | `SELF_PURCHASE`                       | buyer本人が出品した商品                          |
+|    409 | `OUT_OF_STOCK`                        | 商品が`sold`                                     |
+|    409 | `REQUEST_ID_CONFLICT`                 | 同じ`requestId`を別商品・別buyer・別sourceへ使用 |
+|    409 | `USER_STORE_NOT_READY`                | buyerまたはsellerの店舗が存在しないDB不整合      |
+|    404 | `MINECRAFT_PURCHASE_RESULT_NOT_FOUND` | 本人の確定済みMinecraft購入結果が存在しない      |
+
+Minecraft購入・結果照会でModが扱う業務errorは次の固定形です。Modは`message`ではなく`code`で分岐します。
+`PRODUCT_NOT_FOUND`はMinecraft購入POSTだけが返し、公開の商品詳細GETの404には追加しません。
+
+```json
+{
+  "message": "Minecraftアカウントが連携されていません。",
+  "code": "MINECRAFT_ACCOUNT_NOT_LINKED"
+}
+```
+
+```json
+{
+  "message": "商品が見つかりません。",
+  "code": "PRODUCT_NOT_FOUND"
+}
+```
+
+```json
+{
+  "message": "購入結果が見つかりません。",
+  "code": "MINECRAFT_PURCHASE_RESULT_NOT_FOUND"
+}
+```
+
+認証middlewareの後、購入は(1) headerとbodyのfield・型・長さ、(2) UUID連携、(3) 未加工の
+`requestId`による既存Transactionの再送・競合、(4) 未使用`requestId`の新規形式、(5) 商品存在、
+(6) 自己購入、(7) 商品状態、(8) buyer・seller店舗の順で判定します。validation errorは422の
+`errors.minecraftUuid` / `errors.productId` / `errors.requestId`です。error responseやlogへFabric token、
+UUID全値、内部user ID、buyer・seller情報を出しません。
+
+### 実装Issueの必須確認
+
+- 一覧: 店舗Aへ店舗Bの商品が混ざらず、available / sold、0件、存在しない店舗を確認する。
+- 詳細: available / sold、存在しない・soft delete済み、繰返しGETでDB更新なしを確認する。
+- 購入: 初回201、同内容再送200、未連携、自己購入、sold、ID競合、未知field拒否を確認する。
+- 旧ID: 形式外の保存済みIDは同内容POSTとURL encodeしたGETで200、競合POSTは409、未使用POSTは422にする。
+- 結果照会: 本人200、別UUIDと不存在の同一404、繰返しGETで商品・points・件数不変を確認する。
+- 競合: Web / Minecraft同時購入と同一`requestId`同時再送でTransactionとpoints加算が1回だけになる。
+- response損失: commit後のresponseを失っても、同じ`requestId`のGETまたはPOSTで同じTransactionへ戻る。
+- 境界: Client指定の`storeId`を無検証で信用せず、Front WorkerからMinecraft routeへ到達せず、Client packet /
+  JARへtoken・UUID・内部IDを含めない。
+
 ## Minecraft建築job
 
 この節はB-CONTRACT-06のAPI正本です。建築jobはHonoが許可済みtemplateと対象Storeだけを指示し、
@@ -1785,7 +2053,8 @@ NBT、commandを返しません。Client MODは建築job APIへ接続せず、Fa
 
 - Frontは`/api/v1/build-jobs`、`/api/v1/build-jobs/latest`、
   `/api/v1/build-jobs/{jobId}/retry`だけを呼び、書込みにはCookieとCSRFを使う。
-- Front Workerは上記Web pathだけを明示的にallowlistへ追加し、`/api/v1/minecraft/**`は公開しない。
+- Front WorkerとBackend `src/app.ts`の公開モードは、上記3本のWeb pathだけを明示的にallowlistへ追加し、
+  `/api/v1/minecraft/**`は公開しない。`jobId`はlowercase hyphen形式のUUID v4だけを許可する。
 - Fabric ServerはBearer認証で`claim / ack`を呼び、jobとACK結果をServer側へ永続化する。
 - Client MODは画面表示に必要な状態だけを受け取り、Hono、Fabric token、lease tokenへ触れない。
 
@@ -1892,10 +2161,10 @@ type BuildJobOverview = {
 ```
 
 jobが一度もないStoreも200で`job: null, builtLevel: 0`を返します。`nextBuildableLevel`は
-`builtLevel + 1`が論理level以下かつtemplate whitelist内で、Lv1の場合はStoreに商品が1件以上ある時だけ
-そのlevel、それ以外は`null`です。`canRequestBuild`は次のlevelがあり、`pending / leased / failed`のjobが
-ない時だけ`true`です。Webにはlease token、lease期限、attempt、内部error、template ID、座標、NBTを
-返しません。
+`builtLevel + 1`が論理level以下かつtemplate whitelist内で、Lv1の場合はsoft delete済みを含むProductが
+Storeに1件以上あり、出品履歴を確認できる時だけそのlevel、それ以外は`null`です。`canRequestBuild`は
+次のlevelがあり、`pending / leased / failed`のjobがない時だけ`true`です。Webにはlease token、lease期限、
+attempt、内部error、template ID、座標、NBTを返しません。
 
 ### 店主による建築・増築開始
 
@@ -1914,11 +2183,21 @@ X-XSRF-TOKEN: CookieをURLデコードした値
 Cookie sessionとCSRF検証が必要です。bodyは`requestId`だけで、`storeId`、`targetLevel`、`templateId`、
 座標、NBTを受けません。HonoはUserのStoreをlockし、建築済みlevelの次の1段が論理level到達済みか、
 承認済みtemplateがあるか、前段がcompletedかを検証します。通常のLv1 jobは最初の出品で自動作成しますが、
-商品があるのにjobがないStoreでは、この明示操作でLv1を作成できます。
+soft delete済みを含むProductが1件以上あるのにjobがないStoreでは、この明示操作でLv1を作成できます。
+
+`requestId`はcase-sensitiveな`[A-Za-z0-9._:-]{1,100}`で、前後空白の除去や大文字小文字変換をせず、
+UUID v4を推奨します。画面は1回の建築開始操作に同じ値を保持し、別の建築操作には新しい値を使います。
 
 初回作成は201、同じStore・同じ`requestId`の再送は200で、同じ`BuildJobView`を返します。
 job作成はpointsやStoreの論理levelを変更しません。同じtarget levelへの同時操作もDBの
 `(store_id, target_level)`一意制約で1件だけになります。
+
+認証・CSRFとbodyのfield・型・`requestId`形式を検証した後、Store行をlockし、現在状態やlevelを判定する
+前に`(store_id, trigger_kind='manual_request', trigger_request_id)`で既存jobを検索します。存在すれば
+statusにかかわらず200で同じjobを返し、active jobやlevel条件を再判定しません。異なる`requestId`の
+同時操作で先に別jobが作られた場合、Store lock取得後に`pending / leased`を確認した側は409
+`BUILD_JOB_ALREADY_ACTIVE`を返します。一意制約の競合時も再検索し、同じ`requestId`なら200、同じtargetで
+別`requestId`なら409として、500や別のcodeへ変えません。
 
 ### Fabric Serverによるclaim
 
@@ -2004,6 +2283,17 @@ Fabric Serverはworld適用結果をACK送信前に永続outboxへ保存し、20
 lease切れ後にjobを再取得した場合は、永続済み`jobId`からworld変更済みかを判定し、新しいtokenで結果を
 ACKします。
 
+失敗ACKの200を確認した場合は、該当leaseのoutboxと一時的な失敗結果を削除し、`jobId`を適用済みledgerへ
+追加しません。Webでfailed jobが再試行されると同じ`jobId`が新しいlease tokenで再claimされるため、
+復旧済みのworldには新しい試行として適用します。成功ACK済みの`jobId`だけを適用済みとして保持します。
+
+template適用前に全blockとNBTを検証し、変更前snapshotと変更blockのjournalをServer永続dataへ保存してから
+worldを変更します。途中失敗時はjournalから変更前へ戻し、復旧を検証できた場合だけ
+`WORLD_APPLY_FAILED`をACKします。復旧を検証できない場合はjob単位の競合記録を永続化し、
+`SERVER_STATE_CONFLICT`をACKします。そのjobが再claimされてもworldを変更せず同じ失敗を返し、運用担当が
+worldを修復して競合記録を明示的に解除した後だけ再適用します。`SERVER_STATE_CONFLICT`のACKが200でも、
+outboxとは別の競合記録は削除しません。
+
 ### failed jobのWeb再試行
 
 ```http
@@ -2014,27 +2304,29 @@ X-XSRF-TOKEN: CookieをURLデコードした値
 Cookie session、CSRF検証、jobのStore所有権が必要です。`failed`を同じ`jobId`の`pending`へ戻し、
 lease hash・期限・failure codeを消し、attemptを0へ戻して`retryCount`を1増やします。新しいjobは
 作りません。成功後の同じrequestで`pending`を再度指定しても200で同じ状態を返し、`retryCount`を
-再加算しません。`leased / completed`は409です。
+再加算しません。`leased / completed`は409です。`SERVER_STATE_CONFLICT`のjobもBackendではpendingへ
+戻せますが、Fabric Serverの競合記録が解除されるまでworldへ再適用しません。
 
 ### errorと判定順
 
-| Status | code                               | 条件                                              |
-| -----: | ---------------------------------- | ------------------------------------------------- |
-|    401 | `FABRIC_AUTHENTICATION_FAILED`     | Minecraft endpointのServer認証失敗                |
-|    403 | `BUILD_JOB_FORBIDDEN`              | Web Userが別Storeのjobを指定                      |
-|    404 | `BUILD_JOB_NOT_FOUND`              | jobが存在しない                                   |
-|    409 | `STORE_LEVEL_NOT_READY`            | 次の建築levelへpointsが未到達                     |
-|    409 | `BUILD_TEMPLATE_NOT_AVAILABLE`     | 到達levelに承認済みtemplateがない                 |
-|    409 | `BUILD_PREREQUISITE_NOT_COMPLETED` | Lv1の商品がない、または前段levelの建築が未完了    |
-|    409 | `BUILD_JOB_ALREADY_ACTIVE`         | `pending / leased`のjobがある                     |
-|    409 | `BUILD_JOB_RETRY_REQUIRED`         | `failed` jobがありretry endpointを使う必要がある  |
-|    409 | `BUILD_JOB_LEASE_EXPIRED`          | ACK時点でlease期限切れ                            |
-|    409 | `BUILD_JOB_LEASE_CONFLICT`         | token不一致、古いlease、別jobのtoken              |
-|    409 | `BUILD_JOB_STATE_CONFLICT`         | terminal結果の変更、leased/completedへのWeb retry |
+| Status | code                               | 条件                                                            |
+| -----: | ---------------------------------- | --------------------------------------------------------------- |
+|    401 | `FABRIC_AUTHENTICATION_FAILED`     | Minecraft endpointのServer認証失敗                              |
+|    403 | `BUILD_JOB_FORBIDDEN`              | Web Userが別Storeのjobを指定                                    |
+|    404 | `BUILD_JOB_NOT_FOUND`              | jobが存在しない                                                 |
+|    409 | `STORE_LEVEL_NOT_READY`            | 次の建築levelへpointsが未到達                                   |
+|    409 | `BUILD_TEMPLATE_NOT_AVAILABLE`     | 到達levelに承認済みtemplateがない                               |
+|    409 | `BUILD_PREREQUISITE_NOT_COMPLETED` | Lv1の出品履歴（soft delete含む）がない、または前段levelが未完了 |
+|    409 | `BUILD_JOB_ALREADY_ACTIVE`         | `pending / leased`のjobがある                                   |
+|    409 | `BUILD_JOB_RETRY_REQUIRED`         | `failed` jobがありretry endpointを使う必要がある                |
+|    409 | `BUILD_JOB_LEASE_EXPIRED`          | ACK時点でlease期限切れ                                          |
+|    409 | `BUILD_JOB_LEASE_CONFLICT`         | token不一致、古いlease、別jobのtoken                            |
+|    409 | `BUILD_JOB_STATE_CONFLICT`         | terminal結果の変更、leased/completedへのWeb retry               |
 
-Web書込みは認証、CSRF、body形式、所有権、現在状態、level・template可否の順に判定します。Minecraft
-endpointはFabric認証、path/body形式、job存在、token、現在状態、lease期限の順です。error responseやlogへ
-lease token/hash、Fabric token、座標、NBT、内部exceptionを含めません。
+Webの作成は認証、CSRF、body形式、所有Storeのlock、同じ`requestId`の既存job、現在状態、level・template
+可否の順に判定します。Webのretryは認証、CSRF、path/body形式、job存在、所有権、現在状態の順です。
+Minecraft endpointはFabric認証、path/body形式、job存在、token、現在状態、lease期限の順です。
+error responseやlogへlease token/hash、Fabric token、座標、NBT、内部exceptionを含めません。
 
 ### 実装Issueの必須確認
 
@@ -2044,38 +2336,6 @@ lease token/hash、Fabric token、座標、NBT、内部exceptionを含めませ�
 - ACK: 成功、失敗、同内容再送、誤token、古いtoken、期限切れ、terminal結果変更を確認する。
 - Web GET: jobなしと全4状態、他Store非表示、10回GETでjob・lease・attempt不変を確認する。
 - Web retry: failedだけを同じIDでpendingへ戻し、連打・同時requestでもretry 1回分にする。
-- Mod境界: 固定plot外を変更せず、同じjobIdの再配送・Server再起動でworldを二重変更しない。
+- Mod境界: 固定plot外を変更せず、同じjobIdの再配送・Server再起動でworldを二重変更しない。失敗ACK後の
+  再claimは再実行でき、部分適用はrollback、復旧不能時は競合記録で再適用を止める。
 - 秘密境界: Front WorkerはMinecraft pathを公開せず、Client JAR / packetへFabric・lease tokenを含めない。
-
-## Fabric商品一覧
-
-以下のpathには上記のFabric認証を適用し、Webのセッション認証・CSRF検証は適用しません。
-responseの各商品は共有の一点物Productなので、
-`stock`ではなく`status`を返し、`status: "sold"`の商品は購入できません。Web画面からはこちらを
-使わないでください。
-
-```http
-GET /api/v1/minecraft/catalog
-```
-
-Webと同じ商品を、`sold`も含めてFabric側へ返します。
-
-## Fabric購入
-
-```http
-POST /api/v1/minecraft/purchases
-Content-Type: application/json
-```
-
-```json
-{
-  "productId": "product-toolbag",
-  "buyerId": "user-seller",
-  "requestId": "74e4951d-b909-4a9f-9db2-b1555b750b4f"
-}
-```
-
-購入元はAPI側で`minecraft`に固定します。Web購入と同じ購入処理を通るため、同じ商品状態と
-取引履歴を更新し、初回の購入成立時だけbuyerが所有する店舗へ50 points、Productの販売店舗へ
-100 pointsを加算します。同じ`requestId`の再送では再加算せず、途中で失敗した場合はすべて
-rollbackします。
