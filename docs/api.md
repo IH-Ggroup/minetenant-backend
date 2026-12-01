@@ -1866,6 +1866,17 @@ type MinecraftProductSummary = {
 Backend #66とMod #40が店舗別pathへ接続した後に削除します。Webの`GET /products`へ置き換えるのではなく、
 Server認証付きの店舗別pathへ移行します。
 
+店舗別一覧APIは次のとおりです。Fabric Server認証が必要です。
+
+```http
+GET /api/v1/minecraft/stores/{storeId}/products
+Authorization: Bearer <MINETENANT_FABRIC_SERVER_TOKEN>
+```
+
+`storeId`に対応する店舗がない場合は404、店舗があって商品がない場合は`200 { "data": [] }`です。
+商品はsoft delete済みを除外し、`available`を先に、その後は作成日時の新しい順、同時刻は商品IDの昇順で最大256件返します。
+商品summaryは`id`、`storeId`、`name`、`price`、`status`だけを含みます。
+
 ### 商品詳細
 
 ```http
