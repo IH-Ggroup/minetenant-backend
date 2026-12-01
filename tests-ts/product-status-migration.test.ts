@@ -15,6 +15,7 @@ import {
 import { createTestApp, type TestApp } from './helpers.js';
 
 const APPLICATION_TABLES = [
+  'minecraft_build_jobs',
   'product_status_migration_request_audit',
   'product_status_migration_product_audit',
   'purchase_transactions',

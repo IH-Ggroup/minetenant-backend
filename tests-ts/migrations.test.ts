@@ -948,6 +948,14 @@ describe('versioned MySQL migrations', () => {
         deleteRule: 'CASCADE',
       },
       {
+        constraintName: 'minecraft_build_jobs_store_id_foreign',
+        tableName: 'minecraft_build_jobs',
+        columnName: 'store_id',
+        referencedTableName: 'stores',
+        referencedColumnName: 'store_id',
+        deleteRule: 'RESTRICT',
+      },
+      {
         constraintName: 'products_store_id_foreign',
         tableName: 'products',
         columnName: 'store_id',
