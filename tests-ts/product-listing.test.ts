@@ -50,6 +50,28 @@ describe('idempotent single-item listings', () => {
     );
   }
 
+  function initialBuildJobs() {
+    return test.db.query<{
+      build_job_id: string;
+      store_id: string;
+      job_kind: string;
+      target_level: number;
+      template_id: string;
+      trigger_kind: string;
+      trigger_request_id: string;
+      status: string;
+    }>(
+      `SELECT build_job_id, store_id, job_kind, target_level, template_id,
+              trigger_kind, trigger_request_id, status
+         FROM minecraft_build_jobs WHERE store_id = 'store-mine'`,
+    );
+  }
+
+  async function clearSeededProductHistory() {
+    await test.db.execute('DELETE FROM purchase_transactions');
+    await test.db.execute('DELETE FROM products');
+  }
+
   async function storeGrowth(storeId = 'store-mine') {
     const [store] = await test.db.query<{ points: number; level: number }>(
       'SELECT points, level FROM stores WHERE store_id = ?',
@@ -90,6 +112,45 @@ describe('idempotent single-item listings', () => {
     expect(await storeGrowth()).toEqual({ points: 430, level: 3 });
   });
 
+  it('creates one Lv1 job only for the first successful listing', async () => {
+    await clearSeededProductHistory();
+
+    const first = await create(seller, listing);
+    await expectStatus(first, 201);
+    await expectStatus(await create(seller, listing), 200);
+    await expectStatus(
+      await create(seller, {
+        ...listing,
+        requestId: 'second-listing',
+        name: '2件目の商品',
+      }),
+      201,
+    );
+
+    expect(await initialBuildJobs()).toMatchObject([
+      {
+        store_id: 'store-mine',
+        job_kind: 'initial_build',
+        target_level: 1,
+        template_id: 'minetenant:store/lv1',
+        trigger_kind: 'initial_listing',
+        trigger_request_id: listing.requestId,
+        status: 'pending',
+      },
+    ]);
+    expect(await storeGrowth()).toEqual({ points: 440, level: 3 });
+  });
+
+  it('does not create an Lv1 job for a Store with existing product history', async () => {
+    // The seeded Store already has products that predate build-job support.
+    await expectStatus(
+      await create(seller, { ...listing, requestId: 'existing-store-listing' }),
+      201,
+    );
+
+    expect(await initialBuildJobs()).toHaveLength(0);
+  });
+
   it('creates one product for eight simultaneous identical retries', async () => {
     const responses = await Promise.all(
       Array.from({ length: 8 }, () => create(seller, listing)),
@@ -103,6 +164,30 @@ describe('idempotent single-item listings', () => {
     expect(new Set(payloads.map((payload) => payload.data.id)).size).toBe(1);
     expect(await listingRows(listing.requestId)).toHaveLength(1);
     expect(await storeGrowth()).toEqual({ points: 430, level: 3 });
+  });
+
+  it('creates one initial job for simultaneous distinct first listings', async () => {
+    await clearSeededProductHistory();
+
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        create(seller, {
+          ...listing,
+          requestId: `concurrent-first-listing-${index}`,
+        }),
+      ),
+    );
+    for (const response of responses) await expectStatus(response, 201);
+
+    const jobs = await initialBuildJobs();
+    expect(jobs).toHaveLength(1);
+    expect(
+      Array.from(
+        { length: responses.length },
+        (_, index) => `concurrent-first-listing-${index}`,
+      ),
+    ).toContain(jobs[0]?.trigger_request_id);
+    expect(await storeGrowth()).toEqual({ points: 450, level: 3 });
   });
 
   it('rewards only the first three distinct listings of the JST day', async () => {
@@ -354,6 +439,29 @@ describe('idempotent single-item listings', () => {
 
     await expectStatus(await create(seller, payload), 201);
     expect(await listingRows(payload.requestId)).toHaveLength(1);
+    expect(await storeGrowth()).toEqual({ points: 430, level: 3 });
+  });
+
+  it('rolls back product and listing points when initial job creation fails', async () => {
+    await clearSeededProductHistory();
+    await test.db.execute(`
+      CREATE TRIGGER hono_test_fail_initial_build_job BEFORE INSERT ON minecraft_build_jobs
+      FOR EACH ROW BEGIN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Intentional build job failure';
+      END
+    `);
+    try {
+      await expectStatus(await create(seller, listing), 500);
+      expect(await listingRows(listing.requestId)).toHaveLength(0);
+      expect(await initialBuildJobs()).toHaveLength(0);
+      expect(await storeGrowth()).toEqual({ points: 420, level: 3 });
+    } finally {
+      await test.db.execute('DROP TRIGGER hono_test_fail_initial_build_job');
+    }
+
+    await expectStatus(await create(seller, listing), 201);
+    expect(await listingRows(listing.requestId)).toHaveLength(1);
+    expect(await initialBuildJobs()).toHaveLength(1);
     expect(await storeGrowth()).toEqual({ points: 430, level: 3 });
   });
 });

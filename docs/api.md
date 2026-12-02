@@ -2063,7 +2063,7 @@ NBT、commandを返しません。Client MODは建築job APIへ接続せず、Fa
 Storeの`level`はpointsから自動計算する論理levelです。Minecraft worldへ最後に適用済みのlevelは
 `builtLevel`として建築jobの完了結果から導出し、Storeの`level`とは分けます。
 
-- 最初の出品が初回成功したtransactionで、Lv1の`initial_build` jobを一度だけ作る。
+- 最初の出品が初回成功したtransactionで、Product・出品pointsとともにLv1の`initial_build` jobを一度だけ作る。途中で失敗した場合はすべてrollbackする。
 - pointsがlevel境界へ到達しただけでは`level_upgrade` jobを作らない。
 - Lv2以降は店主がWebの成長操作を行った時だけ、到達済みlevelの次の1段をjobにする。
 - Clientは`targetLevel`や`templateId`を指定しない。HonoがStoreの論理level、完了job、whitelistから決める。
