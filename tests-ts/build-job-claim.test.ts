@@ -246,6 +246,34 @@ describe('Fabric build-job claim', () => {
     expect(stored?.attempt_count).toBe(1);
   });
 
+  it('lets concurrent pollers claim separate Stores without duplication', async () => {
+    const first = await insertJob('store-mine', 1);
+    const second = await insertJob('store-yamada', 1);
+    const pollers = [createClient(test.app), createClient(test.app)];
+    const responses = await Promise.all(pollers.map((poller) => claim(poller)));
+    for (const response of responses) await expectStatus(response, 200);
+    const payloads = await Promise.all(
+      responses.map((response) => response.json()),
+    );
+
+    expect(payloads.map(({ data }) => data.jobId).sort()).toEqual(
+      [first, second].sort(),
+    );
+    const rows = await test.db.query<{
+      build_job_id: string;
+      attempt_count: number;
+      status: string;
+    }>(
+      `SELECT build_job_id, attempt_count, status FROM minecraft_build_jobs
+        WHERE build_job_id IN (?, ?) ORDER BY build_job_id`,
+      [first, second],
+    );
+    expect(rows).toMatchObject([
+      { attempt_count: 1, status: 'leased' },
+      { attempt_count: 1, status: 'leased' },
+    ]);
+  });
+
   it('requires Fabric authentication and rejects request bodies', async () => {
     const invalidServer = createClient(test.app, 'x'.repeat(64));
     const unauthorized = await claim(invalidServer);
