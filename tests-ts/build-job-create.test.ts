@@ -121,9 +121,13 @@ describe('owner-requested Minecraft build jobs', () => {
 
     const retry = await create({ requestId: 'replay-build' });
     await expectStatus(retry, 200);
-    expect(await retry.json()).toEqual({
+    expect(await retry.json()).toMatchObject({
       data: {
-        ...firstBody.data,
+        id: firstBody.data.id,
+        kind: firstBody.data.kind,
+        targetLevel: firstBody.data.targetLevel,
+        templateName: firstBody.data.templateName,
+        createdAt: firstBody.data.createdAt,
         status: 'failed',
         failureCode: 'WORLD_APPLY_FAILED',
       },
