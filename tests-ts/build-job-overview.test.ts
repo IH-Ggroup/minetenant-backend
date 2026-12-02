@@ -142,6 +142,34 @@ describe('Web build-job overview', () => {
     });
   });
 
+  it('does not expose Lv2 as buildable before the Store reaches its threshold', async () => {
+    const created = await create('overview-level-threshold');
+    const { data: createdJob } = await created.json();
+    await test.db.execute(
+      `UPDATE minecraft_build_jobs
+          SET status = 'completed', lease_token_hash = ?,
+              lease_expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE),
+              attempt_count = 1, completed_at = UTC_TIMESTAMP(6)
+        WHERE build_job_id = ?`,
+      [Buffer.alloc(32, 5), createdJob.id],
+    );
+    await test.db.execute(
+      "UPDATE stores SET points = 99, level = 1 WHERE store_id = 'store-mine'",
+    );
+
+    const response = await get();
+    await expectStatus(response, 200);
+    expect(await response.json()).toMatchObject({
+      data: {
+        storeLevel: 1,
+        builtLevel: 1,
+        nextBuildableLevel: null,
+        canRequestBuild: false,
+        job: { id: createdJob.id, status: 'completed' },
+      },
+    });
+  });
+
   it('returns only the logged-in owner Store build state', async () => {
     const created = await create('seller-private-build');
     const { data: createdJob } = await created.json();
