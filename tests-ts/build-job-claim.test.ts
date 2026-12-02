@@ -190,6 +190,43 @@ describe('Fabric build-job claim', () => {
     });
   });
 
+  it('allows the fifth lease attempt but never issues a sixth attempt', async () => {
+    const jobId = await insertJob('store-mine', 1, 'leased', 4, 'past');
+
+    const fifthLease = await claim();
+    await expectStatus(fifthLease, 200);
+    expect((await fifthLease.json()).data.jobId).toBe(jobId);
+    const [leased] = await test.db.query<{
+      attempt_count: number;
+      status: string;
+    }>(
+      'SELECT attempt_count, status FROM minecraft_build_jobs WHERE build_job_id = ?',
+      [jobId],
+    );
+    expect(leased).toEqual({ attempt_count: 5, status: 'leased' });
+
+    await test.db.execute(
+      `UPDATE minecraft_build_jobs
+          SET lease_expires_at = DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 1 SECOND)
+        WHERE build_job_id = ?`,
+      [jobId],
+    );
+    expect((await (await claim()).json()).data).toBeNull();
+    const [failed] = await test.db.query<{
+      attempt_count: number;
+      status: string;
+      failure_code: string | null;
+    }>(
+      'SELECT attempt_count, status, failure_code FROM minecraft_build_jobs WHERE build_job_id = ?',
+      [jobId],
+    );
+    expect(failed).toEqual({
+      attempt_count: 5,
+      status: 'failed',
+      failure_code: 'LEASE_RETRY_EXHAUSTED',
+    });
+  });
+
   it('serializes two pollers so only one can lease a job', async () => {
     const jobId = await insertJob('store-mine', 1);
     const pollers = [createClient(test.app), createClient(test.app)];
