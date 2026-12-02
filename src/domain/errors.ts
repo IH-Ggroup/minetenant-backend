@@ -37,6 +37,12 @@ export function notFound(): never {
   throw new HttpError(404, 'Not Found');
 }
 
+export function minecraftStoreNotFound(): never {
+  throw new HttpError(404, '店舗が見つかりません。', {
+    code: 'MINECRAFT_STORE_NOT_FOUND',
+  });
+}
+
 export function productNotFound(): never {
   throw new HttpError(404, '商品が見つかりません。');
 }
