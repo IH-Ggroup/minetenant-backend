@@ -21,6 +21,33 @@ export type PurchaseSource = 'web' | 'minecraft';
 export type Timestamp = string | Date | null;
 export type UserRole = 'buyer' | 'seller';
 
+/** Canonical lowercase UUID values stored for Minecraft account linking. */
+export type MinecraftUuid = string & { readonly __brand: 'MinecraftUuid' };
+/** UUID v4 used to look up a one-time link code. */
+export type MinecraftLinkCodeId = string & {
+  readonly __brand: 'MinecraftLinkCodeId';
+};
+/** SHA-256 digest stored as exactly 32 binary bytes, never as a raw code. */
+export type MinecraftLinkCodeHash = Uint8Array & {
+  readonly __brand: 'MinecraftLinkCodeHash';
+};
+export type MinecraftLinkTimestamp = string | Date;
+
+export interface MinecraftLinkRow {
+  user_id: string;
+  minecraft_uuid: MinecraftUuid;
+  created_at: MinecraftLinkTimestamp;
+}
+
+export interface MinecraftLinkCodeRow {
+  code_id: MinecraftLinkCodeId;
+  user_id: string;
+  code_hash: MinecraftLinkCodeHash;
+  expires_at: MinecraftLinkTimestamp;
+  consumed_at: MinecraftLinkTimestamp | null;
+  created_at: MinecraftLinkTimestamp;
+}
+
 /** Transitional auth row used only by username-based session endpoints. */
 export interface SessionUserRow {
   user_id: string;
@@ -85,6 +112,35 @@ export interface TransactionRow {
   status: 'paid' | 'shipping' | 'complete';
   created_at: Timestamp;
   updated_at?: Timestamp;
+}
+
+export type BuildJobStatus = 'pending' | 'leased' | 'completed' | 'failed';
+export type BuildJobFailureCode =
+  | 'TEMPLATE_NOT_AVAILABLE'
+  | 'PLOT_NOT_REGISTERED'
+  | 'PLOT_NOT_READY'
+  | 'WORLD_APPLY_FAILED'
+  | 'SERVER_STATE_CONFLICT'
+  | 'LEASE_RETRY_EXHAUSTED';
+
+export interface BuildJobRow {
+  build_job_id: string;
+  store_id: string;
+  job_kind: 'initial_build' | 'level_upgrade';
+  target_level: number;
+  template_id: 'minetenant:store/lv1' | 'minetenant:store/lv2_upgrade';
+  trigger_kind: 'initial_listing' | 'manual_request';
+  trigger_request_id: string;
+  status: BuildJobStatus;
+  lease_token_hash: Buffer | null;
+  lease_expires_at: Timestamp;
+  attempt_count: number;
+  retry_count: number;
+  failure_code: BuildJobFailureCode | null;
+  completed_at: Timestamp;
+  failed_at: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
 }
 
 export interface CreateProductInput {

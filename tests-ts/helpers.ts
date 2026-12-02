@@ -73,6 +73,7 @@ export async function createTestApp(overrides: Partial<AppConfig> = {}) {
           WHERE listing_request_id IS NOT NULL
              OR listing_request_fingerprint IS NOT NULL`);
         for (const table of [
+          'minecraft_build_jobs',
           'product_status_migration_request_audit',
           'product_status_migration_product_audit',
           'hono_rate_limits',
