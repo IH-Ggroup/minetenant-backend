@@ -1,8 +1,10 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import type { Database } from '../db.js';
+import { HttpError } from '../domain/errors.js';
 import { parseJsonBody, Validator } from '../domain/validation.js';
 import type { AppEnv } from '../types.js';
 import {
+  claimBuildJob,
   requestBuildJob,
   serializeBuildJobView,
 } from '../services/build-jobs.js';
@@ -46,6 +48,12 @@ export function createBuildJobRoutes(
       { data: serializeBuildJobView(result.job) },
       result.created ? 201 : 200,
     );
+  });
+
+  routes.post('/minecraft/build-jobs/claim', async (c) => {
+    if ((await c.req.text()) !== '')
+      throw new HttpError(422, 'This endpoint does not accept a request body.');
+    return c.json({ data: await claimBuildJob(db) });
   });
 
   return routes;
