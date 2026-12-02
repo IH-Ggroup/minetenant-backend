@@ -31,6 +31,7 @@ const TEST_DATABASE = 'minetenant_test';
 const VALID_MIGRATION_HASH =
   '$2b$04$li0g2OT/y7U.0JQbXnC3euNhv2yFedgp/gBodO383UCSuOkZ3Var2';
 const APPLICATION_TABLES = [
+  'minecraft_build_jobs',
   'users',
   'stores',
   'products',
@@ -111,6 +112,7 @@ async function dropAllTables(db: Database): Promise<void> {
   await dropViews(db, TEST_VIEWS);
   await dropTables(db, [
     ...TEST_TABLES,
+    'minecraft_build_jobs',
     'product_status_migration_request_audit',
     'product_status_migration_product_audit',
     'minecraft_link_codes',
@@ -170,6 +172,7 @@ async function expectRows(
 
 async function applicationSnapshot(db: Database) {
   const orderBy = {
+    minecraft_build_jobs: 'build_job_id',
     users: 'user_id',
     stores: 'store_id',
     products: 'product_id',
@@ -1080,6 +1083,14 @@ describe('versioned MySQL migrations', () => {
         referencedTableName: 'users',
         referencedColumnName: 'user_id',
         deleteRule: 'CASCADE',
+      },
+      {
+        constraintName: 'minecraft_build_jobs_store_id_foreign',
+        tableName: 'minecraft_build_jobs',
+        columnName: 'store_id',
+        referencedTableName: 'stores',
+        referencedColumnName: 'store_id',
+        deleteRule: 'RESTRICT',
       },
       {
         constraintName: 'minecraft_link_codes_user_id_foreign',

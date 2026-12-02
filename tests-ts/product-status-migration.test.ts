@@ -15,6 +15,7 @@ import {
 import { createTestApp, type TestApp } from './helpers.js';
 
 const APPLICATION_TABLES = [
+  'minecraft_build_jobs',
   'product_status_migration_request_audit',
   'product_status_migration_product_audit',
   'purchase_transactions',
@@ -710,6 +711,7 @@ describe('0002 product status migration', () => {
           '0002_product_status',
           '0003_username_auth',
           '0004_minecraft_link_schema',
+          '0005_build_jobs',
         ],
       });
       await expect(productStatusMigration.verify(test.db)).resolves.toBe(
@@ -1382,15 +1384,13 @@ describe('0002 product status migration', () => {
            ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
           AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
         WHERE tc.constraint_schema = DATABASE()
-          AND tc.constraint_type = 'CHECK'`,
+          AND tc.constraint_type = 'CHECK'
+          AND tc.table_name IN ('products', 'purchase_transactions')`,
     );
     expect(
       checks.map(({ constraintName }) => constraintName).toSorted(),
     ).toEqual(
       [
-        'minecraft_link_codes_code_id_format_check',
-        'minecraft_link_codes_timestamps_check',
-        'minecraft_links_uuid_format_check',
         'products_category_check',
         'products_deleted_status_check',
         'products_listing_request_fingerprint_check',
