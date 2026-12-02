@@ -174,7 +174,7 @@ describe('Web build-job overview', () => {
     const created = await create('seller-private-build');
     const { data: createdJob } = await created.json();
     const buyer = createClient(test.app);
-    await expectStatus(await buyer.login('buyer'), 200);
+    await expectStatus(await buyer.login('demo'), 200);
 
     const response = await get(buyer);
     await expectStatus(response, 200);
