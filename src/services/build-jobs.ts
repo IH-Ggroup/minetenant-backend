@@ -258,3 +258,57 @@ export async function claimBuildJob(
     };
   });
 }
+
+export interface BuildJobOverview {
+  storeLevel: number;
+  builtLevel: number;
+  nextBuildableLevel: number | null;
+  canRequestBuild: boolean;
+  job: BuildJobView | null;
+}
+
+export async function getBuildJobOverview(
+  db: Database,
+  userId: string,
+): Promise<BuildJobOverview> {
+  return db.transaction(async (tx) => {
+    const [store] = await tx.query<StoreRow>(
+      'SELECT * FROM stores WHERE user_id = ? LIMIT 1',
+      [userId],
+    );
+    if (!store) userStoreNotReady();
+
+    const storeLevel = levelForPoints(Number(store.points));
+    const builtLevel = await completedBuildLevel(tx, store.store_id);
+    const targetLevel = builtLevel + 1;
+    const [history] = await tx.query<{ product_id: string }>(
+      'SELECT product_id FROM products WHERE store_id = ? LIMIT 1',
+      [store.store_id],
+    );
+    const nextBuildableLevel =
+      targetLevel <= storeLevel &&
+      targetLevel <= 2 &&
+      (targetLevel !== 1 || history)
+        ? targetLevel
+        : null;
+    const [outstanding] = await tx.query<{ build_job_id: string }>(
+      `SELECT build_job_id FROM minecraft_build_jobs
+        WHERE store_id = ? AND status IN ('pending', 'leased', 'failed')
+        LIMIT 1`,
+      [store.store_id],
+    );
+    const [latestJob] = await tx.query<BuildJobRow>(
+      `SELECT * FROM minecraft_build_jobs WHERE store_id = ?
+        ORDER BY created_at DESC, build_job_id DESC LIMIT 1`,
+      [store.store_id],
+    );
+
+    return {
+      storeLevel,
+      builtLevel,
+      nextBuildableLevel,
+      canRequestBuild: nextBuildableLevel !== null && !outstanding,
+      job: latestJob ? serializeBuildJobView(latestJob) : null,
+    };
+  });
+}
