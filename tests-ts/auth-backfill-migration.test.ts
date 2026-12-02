@@ -55,6 +55,7 @@ const PRE_AUTH_MIGRATIONS = [
   productStatusMigration,
 ] as const;
 const APPLICATION_TABLES = [
+  'minecraft_build_jobs',
   'product_status_migration_request_audit',
   'product_status_migration_product_audit',
   'purchase_transactions',
@@ -62,6 +63,8 @@ const APPLICATION_TABLES = [
   'products',
   'stores',
   'hono_rate_limits',
+  'minecraft_links',
+  'minecraft_link_codes',
   'users',
   'schema_migrations',
 ] as const;
@@ -134,6 +137,7 @@ async function userForeignKeys(db: SqlExecutor) {
       WHERE table_schema = DATABASE()
         AND referenced_table_schema = DATABASE()
         AND referenced_table_name = 'users'
+        AND table_name NOT IN ('minecraft_links', 'minecraft_link_codes')
       ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`,
   );
 }

@@ -31,6 +31,7 @@ const TEST_DATABASE = 'minetenant_test';
 const VALID_MIGRATION_HASH =
   '$2b$04$li0g2OT/y7U.0JQbXnC3euNhv2yFedgp/gBodO383UCSuOkZ3Var2';
 const APPLICATION_TABLES = [
+  'minecraft_build_jobs',
   'users',
   'stores',
   'products',
@@ -39,6 +40,8 @@ const APPLICATION_TABLES = [
   'product_status_migration_request_audit',
   'hono_sessions',
   'hono_rate_limits',
+  'minecraft_links',
+  'minecraft_link_codes',
 ] as const;
 const ENTITY_ID_RENAMES = [
   { table: 'users', legacy: 'id', final: 'user_id' },
@@ -109,8 +112,11 @@ async function dropAllTables(db: Database): Promise<void> {
   await dropViews(db, TEST_VIEWS);
   await dropTables(db, [
     ...TEST_TABLES,
+    'minecraft_build_jobs',
     'product_status_migration_request_audit',
     'product_status_migration_product_audit',
+    'minecraft_link_codes',
+    'minecraft_links',
     'purchase_transactions',
     'hono_sessions',
     'products',
@@ -166,6 +172,7 @@ async function expectRows(
 
 async function applicationSnapshot(db: Database) {
   const orderBy = {
+    minecraft_build_jobs: 'build_job_id',
     users: 'user_id',
     stores: 'store_id',
     products: 'product_id',
@@ -174,6 +181,8 @@ async function applicationSnapshot(db: Database) {
     product_status_migration_request_audit: 'transaction_id',
     hono_sessions: 'session_id',
     hono_rate_limits: 'key_hash',
+    minecraft_links: 'user_id',
+    minecraft_link_codes: 'code_id',
   } satisfies Record<(typeof APPLICATION_TABLES)[number], string>;
 
   return Promise.all(
@@ -442,6 +451,125 @@ describe('versioned MySQL migrations', () => {
     await expect(
       assertMigrationsCurrent(test.db, migrations),
     ).resolves.toMatchObject({ pendingVersions: [] });
+  });
+
+  it('enforces Minecraft link identity, hash, foreign-key and time constraints', async () => {
+    await migrate(test.db);
+    await migrate(test.db);
+
+    const uuid = '123e4567-e89b-12d3-a456-426614174000';
+    await test.db.execute(
+      'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+      ['user-buyer', uuid],
+    );
+    await expect(
+      test.db.execute(
+        'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+        ['user-buyer', '123e4567-e89b-12d3-a456-426614174002'],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
+    await expect(
+      test.db.execute(
+        'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+        ['user-seller', uuid],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
+    await expect(
+      test.db.execute(
+        'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+        ['missing-user', '123e4567-e89b-12d3-a456-426614174003'],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_NO_REFERENCED_ROW_2' });
+    await expect(
+      test.db.execute(
+        'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+        ['user-seller', '123E4567-E89B-12D3-A456-426614174004'],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
+
+    const codeHash = Buffer.alloc(32, 0x11);
+    const timestamp = '2026-12-01 00:00:00.000000';
+    const expiry = '2035-01-01 00:10:00.000000';
+    await test.db.execute(
+      `INSERT INTO minecraft_link_codes (code_id, user_id, code_hash, expires_at)
+       VALUES (?, ?, ?, ?)`,
+      ['123e4567-e89b-42d3-a456-426614174000', 'user-buyer', codeHash, expiry],
+    );
+    const [pending] = await test.db.query<{
+      consumedAt: string | null;
+      createdAt: string;
+    }>(
+      `SELECT consumed_at AS consumedAt, created_at AS createdAt
+         FROM minecraft_link_codes WHERE user_id = ?`,
+      ['user-buyer'],
+    );
+    expect(pending?.consumedAt).toBeNull();
+    expect(pending?.createdAt).toMatch(/^\d{4}-\d{2}-\d{2} /);
+
+    await expect(
+      test.db.execute(
+        `INSERT INTO minecraft_link_codes (code_id, user_id, code_hash, expires_at)
+         VALUES (?, ?, ?, ?)`,
+        [
+          '123e4567-e89b-42d3-a456-426614174001',
+          'user-seller',
+          codeHash,
+          expiry,
+        ],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
+    await expect(
+      test.db.execute(
+        `INSERT INTO minecraft_link_codes (code_id, user_id, code_hash, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          '123e4567-e89b-42d3-a456-426614174002',
+          'user-seller',
+          Buffer.alloc(32, 0x22),
+          timestamp,
+          expiry,
+        ],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
+    await expect(
+      test.db.execute(
+        `INSERT INTO minecraft_link_codes
+          (code_id, user_id, code_hash, expires_at, created_at, consumed_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          '123e4567-e89b-42d3-a456-426614174003',
+          'user-seller',
+          Buffer.alloc(32, 0x33),
+          expiry,
+          timestamp,
+          expiry,
+        ],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
+    await expect(
+      test.db.execute(
+        `INSERT INTO minecraft_link_codes (code_id, user_id, code_hash, expires_at)
+         VALUES (?, ?, ?, ?)`,
+        [
+          '123e4567-e89b-12d3-a456-426614174004',
+          'user-seller',
+          Buffer.alloc(32, 0x44),
+          expiry,
+        ],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
+    await expect(
+      test.db.execute(
+        `INSERT INTO minecraft_link_codes (code_id, user_id, code_hash, expires_at)
+         VALUES (?, ?, ?, ?)`,
+        [
+          '123e4567-e89b-42d3-a456-426614174005',
+          'missing-user',
+          Buffer.alloc(32, 0x55),
+          expiry,
+        ],
+      ),
+    ).rejects.toMatchObject({ code: 'ER_NO_REFERENCED_ROW_2' });
   });
 
   it('rejects a history table that cannot enforce one row per version', async () => {
@@ -912,6 +1040,18 @@ describe('versioned MySQL migrations', () => {
         'purchase_transactions_seller_user_id_created_at_index',
       ),
     ).toMatchObject({ nonUnique: 1, columns: 'seller_user_id,created_at' });
+    expect(
+      index('minecraft_links', 'minecraft_links_minecraft_uuid_unique'),
+    ).toMatchObject({ nonUnique: 0, columns: 'minecraft_uuid' });
+    expect(
+      index('minecraft_link_codes', 'minecraft_link_codes_code_hash_unique'),
+    ).toMatchObject({ nonUnique: 0, columns: 'code_hash' });
+    expect(
+      index(
+        'minecraft_link_codes',
+        'minecraft_link_codes_user_id_expires_at_index',
+      ),
+    ).toMatchObject({ nonUnique: 1, columns: 'user_id,expires_at' });
 
     const foreignKeys = await test.db.query<{
       constraintName: string;
@@ -939,6 +1079,30 @@ describe('versioned MySQL migrations', () => {
       {
         constraintName: 'hono_sessions_user_id_foreign',
         tableName: 'hono_sessions',
+        columnName: 'user_id',
+        referencedTableName: 'users',
+        referencedColumnName: 'user_id',
+        deleteRule: 'CASCADE',
+      },
+      {
+        constraintName: 'minecraft_build_jobs_store_id_foreign',
+        tableName: 'minecraft_build_jobs',
+        columnName: 'store_id',
+        referencedTableName: 'stores',
+        referencedColumnName: 'store_id',
+        deleteRule: 'RESTRICT',
+      },
+      {
+        constraintName: 'minecraft_link_codes_user_id_foreign',
+        tableName: 'minecraft_link_codes',
+        columnName: 'user_id',
+        referencedTableName: 'users',
+        referencedColumnName: 'user_id',
+        deleteRule: 'CASCADE',
+      },
+      {
+        constraintName: 'minecraft_links_user_id_foreign',
+        tableName: 'minecraft_links',
         columnName: 'user_id',
         referencedTableName: 'users',
         referencedColumnName: 'user_id',
