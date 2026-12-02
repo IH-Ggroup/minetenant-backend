@@ -5,6 +5,7 @@ import { parseJsonBody, Validator } from '../domain/validation.js';
 import type { AppEnv } from '../types.js';
 import {
   claimBuildJob,
+  getBuildJobOverview,
   requestBuildJob,
   serializeBuildJobView,
 } from '../services/build-jobs.js';
@@ -16,6 +17,11 @@ export function createBuildJobRoutes(
   requireAuth: MiddlewareHandler<AppEnv>,
 ) {
   const routes = new Hono<AppEnv>();
+
+  routes.get('/build-jobs/latest', requireAuth, async (c) => {
+    const data = await getBuildJobOverview(db, c.get('user')!.user_id);
+    return c.json({ data });
+  });
 
   routes.post('/build-jobs', requireAuth, async (c) => {
     const data = await parseJsonBody(c.req.raw);
