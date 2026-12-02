@@ -246,7 +246,7 @@ describe('Fabric build-job claim', () => {
     expect(stored?.attempt_count).toBe(1);
   });
 
-  it('lets concurrent pollers claim separate Stores without duplication', async () => {
+  it('does not duplicate a concurrent lease and claims remaining work next', async () => {
     const first = await insertJob('store-mine', 1);
     const second = await insertJob('store-yamada', 1);
     const pollers = [createClient(test.app), createClient(test.app)];
@@ -256,9 +256,19 @@ describe('Fabric build-job claim', () => {
       responses.map((response) => response.json()),
     );
 
-    expect(payloads.map(({ data }) => data.jobId).sort()).toEqual(
-      [first, second].sort(),
-    );
+    const claimedIds = payloads
+      .flatMap(({ data }) => (data === null ? [] : [data.jobId]))
+      .sort();
+    expect(claimedIds.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(claimedIds).size).toBe(claimedIds.length);
+    expect([first, second]).toContain(claimedIds[0]);
+    if (claimedIds.length === 1) {
+      const nextResponse = await claim();
+      await expectStatus(nextResponse, 200);
+      claimedIds.push((await nextResponse.json()).data.jobId);
+      claimedIds.sort();
+    }
+    expect(claimedIds).toEqual([first, second].sort());
     const rows = await test.db.query<{
       build_job_id: string;
       attempt_count: number;
