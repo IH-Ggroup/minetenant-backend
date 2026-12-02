@@ -141,6 +141,16 @@ describe('owner-requested Minecraft build jobs', () => {
     expect(await jobs()).toHaveLength(0);
   });
 
+  it('requires a JSON request body', async () => {
+    const response = await seller.request('/api/v1/build-jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: '{"requestId":"not-json-media-type"}',
+    });
+    await expectStatus(response, 415);
+    expect(await jobs()).toHaveLength(0);
+  });
+
   it('requires a logged-in session and a valid CSRF token', async () => {
     const guest = createClient(test.app);
     await expectStatus(await guest.request('/api/v1/auth/csrf-cookie'), 204);
