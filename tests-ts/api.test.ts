@@ -358,7 +358,40 @@ describe('Hono API on MySQL', () => {
         await guest.request('/api/v1/minecraft/stores/store-missing/products'),
         404,
       ),
-    ).toEqual({ message: 'Not Found' });
+    ).toEqual({
+      message: '店舗が見つかりません。',
+      code: 'MINECRAFT_STORE_NOT_FOUND',
+    });
+  });
+
+  it('limits Minecraft store products to 256 with stable product ID ordering for equal timestamps', async () => {
+    const ids = Array.from(
+      { length: 254 },
+      (_, index) => `boundary-${String(index).padStart(3, '0')}`,
+    );
+    await test.db.execute(
+      `INSERT INTO products
+        (product_id, store_id, user_id, name, description, price, stock,
+         status, category, theme, emoji, created_at, updated_at)
+       VALUES ${ids
+         .map(
+           () =>
+             "(?, 'store-mine', 'user-seller', ?, '', 1000, 1, 'available', 'hobby', 'forest', '📦', '2026-11-01 00:00:00', '2026-11-01 00:00:00')",
+         )
+         .join(', ')}`,
+      ids.flatMap((id) => [id, id]),
+    );
+
+    const result = await body(
+      await guest.request('/api/v1/minecraft/stores/store-mine/products'),
+    );
+    expect(result.data).toHaveLength(256);
+    expect(
+      result.data.slice(0, 254).map((product: { id: string }) => product.id),
+    ).toEqual(ids);
+    expect(
+      result.data.slice(254).map((product: { id: string }) => product.id),
+    ).toEqual(['product-hoodie', 'product-stool']);
   });
 
   it('requires Fabric authentication before querying Minecraft store products', async () => {

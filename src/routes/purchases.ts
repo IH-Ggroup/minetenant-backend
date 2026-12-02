@@ -1,6 +1,9 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { Database } from '../db.js';
-import { notFound, purchaseResultNotFound } from '../domain/errors.js';
+import {
+  minecraftStoreNotFound,
+  purchaseResultNotFound,
+} from '../domain/errors.js';
 import {
   serializeProduct,
   serializeTransaction,
@@ -115,7 +118,7 @@ export function createPurchaseRoutes(
       'SELECT store_id FROM stores WHERE store_id = ? LIMIT 1',
       [storeId],
     );
-    if (!store) notFound();
+    if (!store) minecraftStoreNotFound();
 
     const products = await listMinecraftStoreProducts(db, store.store_id);
     return c.json({
