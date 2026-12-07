@@ -1847,7 +1847,8 @@ Authorization: Bearer <MINETENANT_FABRIC_SERVER_TOKEN>
 
 指定店舗が存在する場合は、soft deleteされていない`available`と`sold`を返します。別店舗の商品を
 混ぜません。購入可能な商品を先、同じstatus内は`created_at DESC, product_id ASC`で並べ、最大256件です。
-商品が0件の店舗は`200 { "data": [] }`、存在しない店舗は404です。Clientから受け取った`storeId`は
+商品が0件の店舗は`200 { "data": [] }`、存在しない店舗は
+`404 { "message": "店舗が見つかりません。", "code": "MINECRAFT_STORE_NOT_FOUND" }`です。Clientから受け取った`storeId`は
 Server registryと操作対象を再検証し、一致した値だけをpathに使用します。
 
 ```json
@@ -1877,6 +1878,17 @@ type MinecraftProductSummary = {
 現行の`GET /api/v1/minecraft/catalog`は全店舗を返す開発互換pathです。新しいconsumerは使用せず、
 Backend #66とMod #40が店舗別pathへ接続した後に削除します。Webの`GET /products`へ置き換えるのではなく、
 Server認証付きの店舗別pathへ移行します。
+
+店舗別一覧APIは次のとおりです。Fabric Server認証が必要です。
+
+```http
+GET /api/v1/minecraft/stores/{storeId}/products
+Authorization: Bearer <MINETENANT_FABRIC_SERVER_TOKEN>
+```
+
+`storeId`に対応する店舗がない場合は404 `MINECRAFT_STORE_NOT_FOUND`、店舗があって商品がない場合は`200 { "data": [] }`です。
+商品はsoft delete済みを除外し、`available`を先に、その後は作成日時の新しい順、同時刻は商品IDの昇順で最大256件返します。
+商品summaryは`id`、`storeId`、`name`、`price`、`status`だけを含みます。
 
 ### 商品詳細
 

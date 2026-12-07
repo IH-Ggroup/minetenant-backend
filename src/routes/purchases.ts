@@ -1,12 +1,18 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { Database } from '../db.js';
-import { purchaseResultNotFound } from '../domain/errors.js';
+import {
+  minecraftStoreNotFound,
+  purchaseResultNotFound,
+} from '../domain/errors.js';
 import {
   serializeProduct,
   serializeTransaction,
 } from '../domain/serializers.js';
 import { parseBody, Validator } from '../domain/validation.js';
-import { listPublicProducts } from '../services/public-products.js';
+import {
+  listMinecraftStoreProducts,
+  listPublicProducts,
+} from '../services/public-products.js';
 import {
   findPurchaseResult,
   purchase,
@@ -104,6 +110,26 @@ export function createPurchaseRoutes(
   routes.get('/minecraft/catalog', async (c) => {
     const products = await listPublicProducts(db);
     return c.json({ data: products.map(serializeProduct) });
+  });
+
+  routes.get('/minecraft/stores/:storeId/products', async (c) => {
+    const storeId = c.req.param('storeId');
+    const [store] = await db.query<{ store_id: string }>(
+      'SELECT store_id FROM stores WHERE store_id = ? LIMIT 1',
+      [storeId],
+    );
+    if (!store) minecraftStoreNotFound();
+
+    const products = await listMinecraftStoreProducts(db, store.store_id);
+    return c.json({
+      data: products.map((product) => ({
+        id: product.product_id,
+        storeId: product.store_id,
+        name: product.name,
+        price: Number(product.price),
+        status: product.status,
+      })),
+    });
   });
 
   routes.post('/minecraft/purchases', async (c) => {
