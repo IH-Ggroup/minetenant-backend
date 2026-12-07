@@ -6,6 +6,14 @@ export interface PublicProductFilters {
   readonly keyword?: string;
 }
 
+export interface MinecraftProductSummaryRow {
+  readonly product_id: string;
+  readonly store_id: string;
+  readonly name: string;
+  readonly price: number | string;
+  readonly status: 'available' | 'sold';
+}
+
 export const publicProductPredicates = [
   'deleted_at IS NULL',
   "BINARY status IN ('available', 'sold')",
@@ -46,5 +54,22 @@ export function listPublicProducts(
   return db.query<ProductRow>(
     `SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY created_at DESC`,
     params,
+  );
+}
+
+/** List the small, ordered product payload used by a Minecraft store screen. */
+export function listMinecraftStoreProducts(
+  db: Database,
+  storeId: string,
+): Promise<MinecraftProductSummaryRow[]> {
+  return db.query<MinecraftProductSummaryRow>(
+    `SELECT product_id, store_id, name, price, status
+       FROM products
+      WHERE store_id = ? AND ${publicProductPredicates.join(' AND ')}
+      ORDER BY CASE WHEN BINARY status = 'available' THEN 0 ELSE 1 END,
+               created_at DESC,
+               product_id ASC
+      LIMIT 256`,
+    [storeId],
   );
 }
