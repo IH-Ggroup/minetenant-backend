@@ -115,45 +115,54 @@ describe('Fabric build-job ACK', () => {
     ).toBe(true);
   });
 
-  it('stores an allowed failure code and replays the same terminal result', async () => {
-    const token = `bjl_${Buffer.alloc(32, 4).toString('base64url')}`;
-    const jobId = await insertLeasedJob(token);
-    const payload = {
-      leaseToken: token,
-      result: 'failed',
-      failureCode: 'PLOT_NOT_READY',
-    };
+  it.each([
+    'TEMPLATE_NOT_AVAILABLE',
+    'PLOT_NOT_REGISTERED',
+    'PLOT_NOT_READY',
+    'WORLD_APPLY_FAILED',
+    'SERVER_STATE_CONFLICT',
+  ] as const)(
+    'stores allowed failure code %s and replays the same terminal result',
+    async (failureCode) => {
+      const token = `bjl_${Buffer.alloc(32, 4).toString('base64url')}`;
+      const jobId = await insertLeasedJob(token);
+      const payload = {
+        leaseToken: token,
+        result: 'failed',
+        failureCode,
+      };
 
-    const first = await ack(jobId, payload);
-    await expectStatus(first, 200);
-    const firstBody = await first.json();
-    expect(firstBody).toMatchObject({
-      data: {
-        jobId,
+      const first = await ack(jobId, payload);
+      await expectStatus(first, 200);
+      const firstBody = await first.json();
+      expect(firstBody).toMatchObject({
+        data: {
+          jobId,
+          status: 'failed',
+          failureCode,
+        },
+      });
+      const replay = await ack(jobId, payload);
+      await expectStatus(replay, 200);
+      expect(await replay.json()).toEqual(firstBody);
+
+      const [stored] = await test.db.query<{
+        status: string;
+        failure_code: string;
+        completed_at: Date | string | null;
+        failed_at: Date | string | null;
+      }>(
+        'SELECT status, failure_code, completed_at, failed_at FROM minecraft_build_jobs WHERE build_job_id = ?',
+        [jobId],
+      );
+      expect(stored).toMatchObject({
         status: 'failed',
-        failureCode: 'PLOT_NOT_READY',
-      },
-    });
-    const replay = await ack(jobId, payload);
-    await expectStatus(replay, 200);
-    expect(await replay.json()).toEqual(firstBody);
-
-    const [stored] = await test.db.query<{
-      status: string;
-      failure_code: string;
-      completed_at: Date | string | null;
-      failed_at: Date | string | null;
-    }>(
-      'SELECT status, failure_code, completed_at, failed_at FROM minecraft_build_jobs WHERE build_job_id = ?',
-      [jobId],
-    );
-    expect(stored).toMatchObject({
-      status: 'failed',
-      failure_code: 'PLOT_NOT_READY',
-      completed_at: null,
-    });
-    expect(stored?.failed_at).not.toBeNull();
-  });
+        failure_code: failureCode,
+        completed_at: null,
+      });
+      expect(stored?.failed_at).not.toBeNull();
+    },
+  );
 
   it('rejects missing jobs, wrong tokens, and terminal result changes without mutation', async () => {
     const token = `bjl_${Buffer.alloc(32, 5).toString('base64url')}`;
@@ -260,6 +269,10 @@ describe('Fabric build-job ACK', () => {
       404,
     );
     await expectStatus(await ack(jobId, { leaseToken: token }), 422);
+    await expectStatus(
+      await ack(jobId, { leaseToken: 'invalid-token', result: 'completed' }),
+      422,
+    );
     await expectStatus(
       await ack(jobId, {
         leaseToken: token,
