@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Database } from '../src/db.js';
+import { getBuildJobOverview } from '../src/services/build-jobs.js';
 import {
   createClient,
   createTestApp,
@@ -112,6 +114,45 @@ describe('Web build-job overview', () => {
         job: { id: createdJob.id, status: 'completed' },
       },
     });
+  });
+
+  it('keeps one response consistent when a job completes after its read', async () => {
+    const created = await create('overview-snapshot');
+    await expectStatus(created, 201);
+    const { data: job } = await created.json();
+    let reads = 0;
+    const observingDb: Database = {
+      ...test.db,
+      async query<T extends object>(sql: string, params?: unknown[]) {
+        reads += 1;
+        const snapshot = await test.db.query<T>(sql, params);
+        if (reads === 1) {
+          await test.db.execute(
+            `UPDATE minecraft_build_jobs
+                SET status = 'completed', lease_token_hash = ?,
+                    lease_expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE),
+                    attempt_count = 1, completed_at = UTC_TIMESTAMP(6)
+              WHERE build_job_id = ?`,
+            [Buffer.alloc(32, 4), job.id],
+          );
+        }
+        return snapshot;
+      },
+    };
+
+    const overview = await getBuildJobOverview(observingDb, 'user-seller');
+    expect(reads).toBe(1);
+    expect(overview).toMatchObject({
+      builtLevel: 0,
+      nextBuildableLevel: 1,
+      canRequestBuild: false,
+      job: { id: job.id, status: 'waiting' },
+    });
+    const [saved] = await test.db.query<{ status: string }>(
+      'SELECT status FROM minecraft_build_jobs WHERE build_job_id = ?',
+      [job.id],
+    );
+    expect(saved?.status).toBe('completed');
   });
 
   it('shows the latest failed job and blocks another request until retry', async () => {
