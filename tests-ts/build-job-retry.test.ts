@@ -21,7 +21,11 @@ describe('owner-requested build-job retry', () => {
     await expectStatus(await seller.login('seller'), 200);
   });
   afterAll(async () => {
-    await test?.close();
+    try {
+      await test?.reset();
+    } finally {
+      await test?.close();
+    }
   });
 
   async function insertJob(
@@ -138,6 +142,7 @@ describe('owner-requested build-job retry', () => {
   it('requires login and CSRF and forbids retrying another Store job', async () => {
     const jobId = await insertJob('failed');
     const guest = createClient(test.app);
+    await expectStatus(await guest.request('/api/v1/auth/csrf-cookie'), 204);
     await expectStatus(await retry(jobId, guest), 401);
 
     const csrfFailure = await seller.request(
@@ -236,7 +241,7 @@ describe('owner-requested build-job retry', () => {
         `http://localhost/api/v1/build-jobs/${jobId}/retry`,
         { method: 'POST', headers },
       );
-      await expectStatus(validPath, 401);
+      await expectStatus(validPath, 419);
 
       const invalidUuid = await publicTest.app.request(
         'http://localhost/api/v1/build-jobs/A0000000-0000-4000-8000-000000000001/retry',
