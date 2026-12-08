@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Database, SqlExecutor } from '../db.js';
 import { HttpError, userStoreNotReady } from '../domain/errors.js';
 import { serializeTimestamp } from '../domain/serializers.js';
@@ -180,5 +180,81 @@ export async function requestBuildJob(
     );
     if (!job) throw new Error('Created build job was not found.');
     return { job, created: true };
+  });
+}
+
+export interface ClaimedBuildJob {
+  jobId: string;
+  storeId: string;
+  kind: BuildJobRow['job_kind'];
+  targetLevel: number;
+  templateId: BuildJobRow['template_id'];
+  leaseToken: string;
+  leaseExpiresAt: string;
+}
+
+export async function claimBuildJob(
+  db: Database,
+): Promise<ClaimedBuildJob | null> {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      `UPDATE minecraft_build_jobs
+          SET status = 'failed', failure_code = 'LEASE_RETRY_EXHAUSTED',
+              failed_at = UTC_TIMESTAMP(6)
+        WHERE status = 'leased' AND attempt_count >= 5
+          AND lease_expires_at <= UTC_TIMESTAMP(6)`,
+    );
+
+    const [job] = await tx.query<BuildJobRow>(
+      `SELECT job.* FROM minecraft_build_jobs AS job
+        WHERE (job.status = 'pending' OR
+              (job.status = 'leased'
+               AND job.lease_expires_at <= UTC_TIMESTAMP(6)
+               AND job.attempt_count < 5))
+          AND (job.target_level = 1 OR EXISTS (
+                SELECT 1 FROM minecraft_build_jobs AS previous
+                 WHERE previous.store_id = job.store_id
+                   AND previous.target_level = job.target_level - 1
+                   AND previous.status = 'completed'
+              ))
+        ORDER BY job.created_at, job.build_job_id
+        LIMIT 1 FOR UPDATE SKIP LOCKED`,
+    );
+    if (!job) return null;
+
+    const leaseToken = `bjl_${randomBytes(32).toString('base64url')}`;
+    const leaseTokenHash = createHash('sha256')
+      .update(leaseToken, 'utf8')
+      .digest();
+    const updated = await tx.execute(
+      `UPDATE minecraft_build_jobs
+          SET status = 'leased', lease_token_hash = ?,
+              lease_expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 60 SECOND),
+              attempt_count = attempt_count + 1,
+              failure_code = NULL, completed_at = NULL, failed_at = NULL
+        WHERE build_job_id = ? AND
+              (status = 'pending' OR
+               (status = 'leased' AND lease_expires_at <= UTC_TIMESTAMP(6)
+                AND attempt_count < 5))`,
+      [leaseTokenHash, job.build_job_id],
+    );
+    if (updated.affectedRows !== 1)
+      throw new Error('Build job lease did not update exactly one row.');
+
+    const [leased] = await tx.query<BuildJobRow>(
+      'SELECT * FROM minecraft_build_jobs WHERE build_job_id = ?',
+      [job.build_job_id],
+    );
+    if (!leased?.lease_expires_at)
+      throw new Error('Claimed build job lease expiry is missing.');
+    return {
+      jobId: leased.build_job_id,
+      storeId: leased.store_id,
+      kind: leased.job_kind,
+      targetLevel: Number(leased.target_level),
+      templateId: leased.template_id,
+      leaseToken,
+      leaseExpiresAt: requiredTimestamp(leased.lease_expires_at),
+    };
   });
 }
