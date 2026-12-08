@@ -1,8 +1,17 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import type { Database, SqlExecutor } from '../db.js';
 import { HttpError, userStoreNotReady } from '../domain/errors.js';
 import { serializeTimestamp } from '../domain/serializers.js';
-import type { BuildJobRow, StoreRow } from '../domain/types.js';
+import type {
+  BuildJobFailureCode,
+  BuildJobRow,
+  StoreRow,
+} from '../domain/types.js';
 import { levelForPoints } from './store-growth.js';
 
 export const INITIAL_BUILD_TEMPLATE_ID = 'minetenant:store/lv1';
@@ -191,6 +200,133 @@ export interface ClaimedBuildJob {
   templateId: BuildJobRow['template_id'];
   leaseToken: string;
   leaseExpiresAt: string;
+}
+
+export type BuildJobAckFailureCode = Exclude<
+  BuildJobFailureCode,
+  'LEASE_RETRY_EXHAUSTED'
+>;
+
+export interface BuildJobAckResult {
+  jobId: string;
+  status: 'completed' | 'failed';
+  failureCode: BuildJobAckFailureCode | null;
+  updatedAt: string;
+}
+
+function buildJobAckConflict(
+  code:
+    | 'BUILD_JOB_LEASE_EXPIRED'
+    | 'BUILD_JOB_LEASE_CONFLICT'
+    | 'BUILD_JOB_STATE_CONFLICT',
+  message: string,
+): never {
+  throw new HttpError(409, message, { code });
+}
+
+function buildJobNotFound(): never {
+  throw new HttpError(404, '建築jobが見つかりません。', {
+    code: 'BUILD_JOB_NOT_FOUND',
+  });
+}
+
+function matchesLeaseToken(
+  storedHash: Buffer | null,
+  providedHash: Buffer,
+): boolean {
+  return (
+    storedHash instanceof Buffer &&
+    storedHash.length === providedHash.length &&
+    timingSafeEqual(storedHash, providedHash)
+  );
+}
+
+export async function acknowledgeBuildJob(
+  db: Database,
+  jobId: string,
+  leaseToken: string,
+  result: 'completed' | 'failed',
+  failureCode: BuildJobAckFailureCode | null,
+): Promise<BuildJobAckResult> {
+  const leaseTokenHash = createHash('sha256')
+    .update(leaseToken, 'utf8')
+    .digest();
+
+  return db.transaction(async (tx) => {
+    const [job] = await tx.query<BuildJobRow>(
+      'SELECT * FROM minecraft_build_jobs WHERE build_job_id = ? FOR UPDATE',
+      [jobId],
+    );
+    if (!job) buildJobNotFound();
+
+    if (!matchesLeaseToken(job.lease_token_hash, leaseTokenHash))
+      buildJobAckConflict(
+        'BUILD_JOB_LEASE_CONFLICT',
+        'The lease token does not match the current build job lease.',
+      );
+
+    const sameTerminalResult =
+      job.status === result && job.failure_code === failureCode;
+    if (job.status === 'completed' || job.status === 'failed') {
+      if (sameTerminalResult)
+        return {
+          jobId: job.build_job_id,
+          status: job.status,
+          failureCode: job.failure_code as BuildJobAckFailureCode | null,
+          updatedAt: requiredTimestamp(job.updated_at),
+        };
+      buildJobAckConflict(
+        'BUILD_JOB_STATE_CONFLICT',
+        'A terminal build job result cannot be changed.',
+      );
+    }
+
+    if (job.status !== 'leased')
+      buildJobAckConflict(
+        'BUILD_JOB_STATE_CONFLICT',
+        'Only a leased build job can be acknowledged.',
+      );
+
+    const [expiry] = await tx.query<{ expired: number }>(
+      `SELECT lease_expires_at <= UTC_TIMESTAMP(6) AS expired
+         FROM minecraft_build_jobs WHERE build_job_id = ?`,
+      [jobId],
+    );
+    if (!expiry || Number(expiry.expired) === 1)
+      buildJobAckConflict(
+        'BUILD_JOB_LEASE_EXPIRED',
+        'The build job lease has expired.',
+      );
+
+    const updated = await tx.execute(
+      `UPDATE minecraft_build_jobs
+          SET status = ?, failure_code = ?,
+              completed_at = IF(? = 'completed', UTC_TIMESTAMP(6), NULL),
+              failed_at = IF(? = 'failed', UTC_TIMESTAMP(6), NULL)
+        WHERE build_job_id = ? AND status = 'leased'
+          AND lease_token_hash = ?
+          AND lease_expires_at > UTC_TIMESTAMP(6)`,
+      [result, failureCode, result, result, jobId, leaseTokenHash],
+    );
+    if (updated.affectedRows !== 1)
+      buildJobAckConflict(
+        'BUILD_JOB_LEASE_EXPIRED',
+        'The build job lease has expired.',
+      );
+
+    const [acknowledged] = await tx.query<BuildJobRow>(
+      'SELECT * FROM minecraft_build_jobs WHERE build_job_id = ?',
+      [jobId],
+    );
+    if (!acknowledged) throw new Error('Acknowledged build job was not found.');
+
+    return {
+      jobId: acknowledged.build_job_id,
+      status: acknowledged.status as 'completed' | 'failed',
+      failureCode: acknowledged.failure_code as BuildJobAckFailureCode | null,
+      updatedAt: requiredTimestamp(acknowledged.updated_at),
+    };
+  });
 }
 
 export async function claimBuildJob(
