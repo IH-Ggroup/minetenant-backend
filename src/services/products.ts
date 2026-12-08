@@ -13,6 +13,7 @@ import type {
   StoreRow,
   Timestamp,
 } from '../domain/types.js';
+import { createInitialBuildJob } from './build-jobs.js';
 import { levelForPoints } from './store-growth.js';
 
 export const LISTING_POINTS = 10;
@@ -141,6 +142,13 @@ export async function createProduct(
     );
     if (committed) return replayListing(committed, fingerprint);
 
+    // Every listing for a Store takes this row lock first, so this history
+    // check remains safe when two first listings arrive at the same time.
+    const [previousProduct] = await tx.query<{ product_id: string }>(
+      'SELECT product_id FROM products WHERE store_id = ? LIMIT 1',
+      [store.store_id],
+    );
+
     const clock = await listingClock(tx);
     const rewardedToday = await rewardedListingCount(tx, store.store_id, clock);
     const productId = randomUUID();
@@ -177,6 +185,8 @@ export async function createProduct(
       if (result.affectedRows !== 1)
         throw new Error('Listing growth did not update exactly one store.');
     }
+    if (!previousProduct)
+      await createInitialBuildJob(tx, store.store_id, input.requestId);
     const [product] = await tx.query<ProductRow>(
       'SELECT * FROM products WHERE product_id = ?',
       [productId],
