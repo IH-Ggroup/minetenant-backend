@@ -16,6 +16,7 @@ import { fabricServerAuth } from './fabric-auth.js';
 import { createAuthRoutes } from './routes/auth.js';
 import { createCatalogRoutes } from './routes/catalog.js';
 import { createPurchaseRoutes } from './routes/purchases.js';
+import { createBuildJobRoutes } from './routes/build-jobs.js';
 import type { AppEnv } from './types.js';
 
 export function createApp({
@@ -74,7 +75,7 @@ export function createApp({
       }
       const path = c.req.path;
       if (
-        !/^\/api\/v1\/(?:auth\/(?:csrf-cookie|register|login|me|logout)|products(?:\/.*)?|stores\/.+|purchases(?:\/requests\/[^/]+)?|transactions(?:\/.*)?)$/.test(
+        !/^\/api\/v1\/(?:auth\/(?:csrf-cookie|register|login|me|logout)|products(?:\/.*)?|stores\/.+|purchases(?:\/requests\/[^/]+)?|transactions(?:\/.*)?|build-jobs)$/.test(
           path,
         )
       ) {
@@ -139,5 +140,6 @@ export function createApp({
   app.route('/api/v1/auth', createAuthRoutes(db, config));
   app.route('/api/v1', createCatalogRoutes(db, config, requireAuth));
   app.route('/api/v1', createPurchaseRoutes(db, requireAuth));
+  app.route('/api/v1', createBuildJobRoutes(db, requireAuth));
   return app;
 }
