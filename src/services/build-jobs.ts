@@ -33,13 +33,25 @@ export interface BuildJobView {
   updatedAt: string;
 }
 
+type BuildJobViewRow = Pick<
+  BuildJobRow,
+  | 'build_job_id'
+  | 'job_kind'
+  | 'target_level'
+  | 'template_id'
+  | 'status'
+  | 'failure_code'
+  | 'created_at'
+  | 'updated_at'
+>;
+
 function requiredTimestamp(value: BuildJobRow['created_at']): string {
   const timestamp = serializeTimestamp(value);
   if (!timestamp) throw new Error('Build job timestamp is missing.');
   return timestamp;
 }
 
-export function serializeBuildJobView(job: BuildJobRow): BuildJobView {
+export function serializeBuildJobView(job: BuildJobViewRow): BuildJobView {
   const templateNames = {
     'minetenant:store/lv1': 'Lv.1 店舗建築',
     'minetenant:store/lv2_upgrade': 'Lv.2 店舗増築',
@@ -76,9 +88,15 @@ async function completedBuildLevel(
       ORDER BY target_level`,
     [storeId],
   );
-  const completed = new Set(
+  return builtLevelFromCompletedTargets(
     rows.map(({ target_level }) => Number(target_level)),
   );
+}
+
+function builtLevelFromCompletedTargets(
+  targetLevels: Iterable<number>,
+): number {
+  const completed = new Set(targetLevels);
   let level = 0;
   while (completed.has(level + 1)) level += 1;
   return level;
@@ -257,4 +275,65 @@ export async function claimBuildJob(
       leaseExpiresAt: requiredTimestamp(leased.lease_expires_at),
     };
   });
+}
+
+export interface BuildJobOverview {
+  storeLevel: number;
+  builtLevel: number;
+  nextBuildableLevel: number | null;
+  canRequestBuild: boolean;
+  job: BuildJobView | null;
+}
+
+type BuildJobOverviewRow = {
+  store_points: StoreRow['points'];
+  has_listing_history: number;
+} & (BuildJobViewRow | { build_job_id: null });
+
+export async function getBuildJobOverview(
+  db: Database,
+  userId: string,
+): Promise<BuildJobOverview> {
+  // A single statement keeps Store, listing history, and job state on one snapshot.
+  const rows = await db.query<BuildJobOverviewRow>(
+    `SELECT s.points AS store_points,
+            EXISTS(SELECT 1 FROM products AS p
+                    WHERE p.store_id = s.store_id) AS has_listing_history,
+            j.build_job_id, j.job_kind, j.target_level, j.template_id,
+            j.status, j.failure_code, j.created_at, j.updated_at
+       FROM stores AS s
+       LEFT JOIN minecraft_build_jobs AS j ON j.store_id = s.store_id
+      WHERE s.user_id = ?
+      ORDER BY j.created_at DESC, j.build_job_id DESC`,
+    [userId],
+  );
+  const store = rows[0];
+  if (!store) userStoreNotReady();
+
+  const jobs = rows.filter(
+    (row): row is BuildJobOverviewRow & BuildJobViewRow =>
+      row.build_job_id !== null,
+  );
+  const storeLevel = levelForPoints(Number(store.store_points));
+  const builtLevel = builtLevelFromCompletedTargets(
+    jobs
+      .filter((job) => job.status === 'completed')
+      .map((job) => Number(job.target_level)),
+  );
+  const targetLevel = builtLevel + 1;
+  const nextBuildableLevel =
+    targetLevel <= storeLevel &&
+    targetLevel <= 2 &&
+    (targetLevel !== 1 || store.has_listing_history === 1)
+      ? targetLevel
+      : null;
+  const hasOutstandingJob = jobs.some((job) => job.status !== 'completed');
+
+  return {
+    storeLevel,
+    builtLevel,
+    nextBuildableLevel,
+    canRequestBuild: nextBuildableLevel !== null && !hasOutstandingJob,
+    job: jobs[0] ? serializeBuildJobView(jobs[0]) : null,
+  };
 }
