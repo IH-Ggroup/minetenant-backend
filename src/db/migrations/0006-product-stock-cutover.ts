@@ -218,10 +218,12 @@ async function verify(db: MigrationExecutor): Promise<void> {
   }
   await assertBusinessDataSafe(db, false);
   const before = snapshots.get(db);
+  if (!before) {
+    unsafe('The product cutover verification snapshot is missing.');
+  }
   const after = await snapshot(db);
   snapshots.delete(db);
   if (
-    before &&
     Object.keys(before).some(
       (key) =>
         String(before[key as keyof SnapshotRow]) !==

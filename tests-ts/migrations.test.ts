@@ -133,6 +133,109 @@ async function restoreNormalDatabase(db: Database): Promise<void> {
   await seedDemo(db, 4);
 }
 
+async function seedPreCutoverProductData(db: Database): Promise<void> {
+  const timestamp = '2026-07-13 00:00:00';
+  await db.execute(
+    `INSERT INTO users
+      (user_id, role, username, display_name, password_hash, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'user-seller',
+      'seller',
+      'seller',
+      '青鉱舎 店長',
+      VALID_MIGRATION_HASH,
+      timestamp,
+      timestamp,
+      'user-buyer',
+      'buyer',
+      'demo',
+      '山田 みどり',
+      VALID_MIGRATION_HASH,
+      timestamp,
+      timestamp,
+    ],
+  );
+  await db.execute(
+    `INSERT INTO stores
+      (store_id, user_id, name, description, level, points, sync_status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'store-mine',
+      'user-seller',
+      'BLUE ORE STUDIO',
+      '青い鉱石を目印に、暮らしの道具と出会う店。',
+      3,
+      420,
+      'connected',
+      timestamp,
+      timestamp,
+      'store-yamada',
+      'user-buyer',
+      'YAMADA CRAFT',
+      '日常にひとつ、手仕事の温かさを。',
+      1,
+      40,
+      'connected',
+      timestamp,
+      timestamp,
+    ],
+  );
+  await db.execute(
+    `INSERT INTO products
+      (product_id, store_id, user_id, name, description, price, stock, status,
+       category, theme, emoji, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?),
+            (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'product-hoodie',
+      'store-mine',
+      'user-seller',
+      'コバルトブルーのパーカー',
+      '移行テスト用の商品です。',
+      6800,
+      1,
+      'available',
+      'fashion',
+      'ocean',
+      '🧥',
+      timestamp,
+      timestamp,
+      'product-stool',
+      'store-mine',
+      'user-seller',
+      '森の木製スツール',
+      '移行テスト用の商品です。',
+      4200,
+      0,
+      'sold',
+      'interior',
+      'forest',
+      '🪵',
+      timestamp,
+      timestamp,
+    ],
+  );
+  await db.execute(
+    `INSERT INTO purchase_transactions
+      (transaction_id, request_id, product_id, buyer_user_id, seller_user_id,
+       source, amount, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'transaction-demo',
+      'request-demo',
+      'product-stool',
+      'user-buyer',
+      'user-seller',
+      'web',
+      4200,
+      'shipping',
+      timestamp,
+      timestamp,
+    ],
+  );
+}
+
 async function appliedVersions(db: Database): Promise<string[]> {
   const rows = await db.query<{ version: string }>(
     'SELECT version FROM schema_migrations ORDER BY version',
@@ -664,7 +767,7 @@ describe('versioned MySQL migrations', () => {
   it('cuts over compatibility stock after preflight and can safely run twice', async () => {
     await dropAllTables(test.db);
     await runMigrations(test.db, migrations.slice(0, -1));
-    await seedDemo(test.db, 4);
+    await seedPreCutoverProductData(test.db);
 
     const before = await test.db.query<{
       product_id: string;
@@ -683,6 +786,9 @@ describe('versioned MySQL migrations', () => {
             AND table_name = 'products' AND column_name = 'status'`,
       ),
     ).toEqual([{ isNullable: 'NO', columnDefault: 'available' }]);
+    await expect(migrations.at(-1)!.verify(test.db)).rejects.toMatchObject({
+      code: 'MINETENANT_PRODUCT_STOCK_CUTOVER_UNSAFE',
+    });
     expect(
       await test.db.query<{
         columnType: string;
@@ -732,7 +838,7 @@ describe('versioned MySQL migrations', () => {
     async (failure) => {
       await dropAllTables(test.db);
       await runMigrations(test.db, migrations.slice(0, -1));
-      await seedDemo(test.db, 4);
+      await seedPreCutoverProductData(test.db);
 
       if (
         failure === 'mismatched stock and status' ||
