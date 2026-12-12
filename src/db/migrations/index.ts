@@ -4,6 +4,7 @@ import { productStatusMigration } from './0002-product-status.js';
 import { usernameAuthMigration } from './0003-username-auth.js';
 import { minecraftLinkSchemaMigration } from './0004-minecraft-link-schema.js';
 import { buildJobsMigration } from './0005-build-jobs.js';
+import { productStockCutoverMigration } from './0006-product-stock-cutover.js';
 
 export { initialSchemaMigration } from './0000-initial-schema.js';
 export {
@@ -19,6 +20,7 @@ export {
 export { usernameAuthMigration } from './0003-username-auth.js';
 export { minecraftLinkSchemaMigration } from './0004-minecraft-link-schema.js';
 export { buildJobsMigration } from './0005-build-jobs.js';
+export { productStockCutoverMigration } from './0006-product-stock-cutover.js';
 export {
   MigrationRunnerError,
   assertMigrationsCurrent,
@@ -37,4 +39,5 @@ export const migrations = [
   usernameAuthMigration,
   minecraftLinkSchemaMigration,
   buildJobsMigration,
+  productStockCutoverMigration,
 ] as const;

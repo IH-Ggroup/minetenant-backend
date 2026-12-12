@@ -866,7 +866,7 @@ CHECKは行いません。WebとMinecraftの全writerは新規IDだけを未加�
 ### 5. B-PRODUCT-CUTOVER
 
 `status`のCHECK、出品冪等性の一意制約、`UNIQUE (purchase_transactions.product_id)`は、preflightと
-backfillの検証後に有効にします。`status NOT NULL DEFAULT 'available'`、互換trigger / 物理`stock`と
+backfillの検証後に有効にします。互換trigger / 物理`stock`と
 deprecatedな内部fieldの削除は
 [B-PRODUCT-CUTOVER (#93)](https://github.com/IH-Ggroup/minetenant-backend/issues/93)だけが行います。
 2つの`product_status_migration_*_audit` tableは数量集約とgrandfather判定の追跡記録なので、cutoverや
@@ -883,10 +883,14 @@ cutoverは次の停止手順を変えません。
    確認する。
 2. `status IS NOT NULL`、`status / stock`対応、Transaction数、外部キー、全前提の完了をpreflightで
    再検証する。不一致があればDDLを始めず停止を維持する。
-3. `status NOT NULL DEFAULT 'available'`を確定し、互換`BEFORE INSERT` / `BEFORE UPDATE` /
-   `BEFORE DELETE` trigger、物理`stock`列の順に削除する。
-4. `stock`を参照しないB-PRODUCT-CUTOVER版binaryをdeployする。旧binaryは再deploy・再起動しない。
-5. schema、migration履歴、Product / Transaction件数、代表的なreadをpost-verifyしてから全APIを再開する。
+3. `products`全行が`available / stock=1`または`sold / stock=0`であることと、商品あたりの取引が
+   1件以下であることを再確認する。不一致があれば自動修正せず中断する。
+4. `status`を`NOT NULL DEFAULT 'available'`に確定する。互換`BEFORE INSERT` /
+   `BEFORE UPDATE` triggerを削除し、その後に物理`stock`列を削除する。出品tombstoneを守る
+   `BEFORE DELETE` triggerは残す。このDDLは旧API停止後・新binary起動前に実行し、移行中は全APIを
+   停止したままにする。
+5. `stock`を参照しないB-PRODUCT-CUTOVER版binaryをdeployする。旧binaryは再deploy・再起動しない。
+6. schema、migration履歴、Product / Transaction件数、代表的なreadをpost-verifyしてから全APIを再開する。
 
 途中のDDLまたはdeployが失敗した場合は、適用済みDDLをmigration履歴と実schemaで確認してfix-forwardし、
 手順5まで旧binary・新binaryのどちらも再開しません。

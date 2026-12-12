@@ -92,10 +92,7 @@ describe('Web purchase result API', () => {
       products: await test.db.query<{
         product_id: string;
         status: string;
-        stock: number;
-      }>(
-        'SELECT product_id, status, stock FROM products ORDER BY BINARY product_id',
-      ),
+      }>('SELECT product_id, status FROM products ORDER BY BINARY product_id'),
       transactions: await test.db.query<{
         transaction_id: string;
         status: string;

@@ -133,6 +133,109 @@ async function restoreNormalDatabase(db: Database): Promise<void> {
   await seedDemo(db, 4);
 }
 
+async function seedPreCutoverProductData(db: Database): Promise<void> {
+  const timestamp = '2026-07-13 00:00:00';
+  await db.execute(
+    `INSERT INTO users
+      (user_id, role, username, display_name, password_hash, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'user-seller',
+      'seller',
+      'seller',
+      '青鉱舎 店長',
+      VALID_MIGRATION_HASH,
+      timestamp,
+      timestamp,
+      'user-buyer',
+      'buyer',
+      'demo',
+      '山田 みどり',
+      VALID_MIGRATION_HASH,
+      timestamp,
+      timestamp,
+    ],
+  );
+  await db.execute(
+    `INSERT INTO stores
+      (store_id, user_id, name, description, level, points, sync_status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'store-mine',
+      'user-seller',
+      'BLUE ORE STUDIO',
+      '青い鉱石を目印に、暮らしの道具と出会う店。',
+      3,
+      420,
+      'connected',
+      timestamp,
+      timestamp,
+      'store-yamada',
+      'user-buyer',
+      'YAMADA CRAFT',
+      '日常にひとつ、手仕事の温かさを。',
+      1,
+      40,
+      'connected',
+      timestamp,
+      timestamp,
+    ],
+  );
+  await db.execute(
+    `INSERT INTO products
+      (product_id, store_id, user_id, name, description, price, stock, status,
+       category, theme, emoji, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?),
+            (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'product-hoodie',
+      'store-mine',
+      'user-seller',
+      'コバルトブルーのパーカー',
+      '移行テスト用の商品です。',
+      6800,
+      1,
+      'available',
+      'fashion',
+      'ocean',
+      '🧥',
+      timestamp,
+      timestamp,
+      'product-stool',
+      'store-mine',
+      'user-seller',
+      '森の木製スツール',
+      '移行テスト用の商品です。',
+      4200,
+      0,
+      'sold',
+      'interior',
+      'forest',
+      '🪵',
+      timestamp,
+      timestamp,
+    ],
+  );
+  await db.execute(
+    `INSERT INTO purchase_transactions
+      (transaction_id, request_id, product_id, buyer_user_id, seller_user_id,
+       source, amount, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      'transaction-demo',
+      'request-demo',
+      'product-stool',
+      'user-buyer',
+      'user-seller',
+      'web',
+      4200,
+      'shipping',
+      timestamp,
+      timestamp,
+    ],
+  );
+}
+
 async function appliedVersions(db: Database): Promise<string[]> {
   const rows = await db.query<{ version: string }>(
     'SELECT version FROM schema_migrations ORDER BY version',
@@ -364,6 +467,7 @@ async function renamedBusinessDataSnapshot(
   const buyerUserId = phase === 'legacy' ? 'buyer_id' : 'buyer_user_id';
   const sellerUserId = phase === 'legacy' ? 'seller_id' : 'seller_user_id';
   const sessionId = phase === 'legacy' ? 'id' : 'session_id';
+  const productState = phase === 'legacy' ? 'stock' : 'status';
   const [users, stores, products, transactions, sessions] = await Promise.all([
     db.query<Record<string, unknown>>(
       `SELECT ${userId} AS user_id, name, email, password, role, role_label,
@@ -377,7 +481,8 @@ async function renamedBusinessDataSnapshot(
     ),
     db.query<Record<string, unknown>>(
       `SELECT ${productId} AS product_id, store_id,
-              ${productUserId} AS user_id, name, description, price, stock,
+              ${productUserId} AS user_id, name, description, price,
+              ${productState},
               category, theme, emoji, created_at, updated_at
          FROM products ORDER BY ${productId}`,
     ),
@@ -616,10 +721,12 @@ describe('versioned MySQL migrations', () => {
 
     expect(await renamedBusinessDataSnapshot(test.db, 'final')).toEqual({
       ...businessDataBefore,
-      products: businessDataBefore.products.map((product) => ({
-        ...product,
-        stock: 0,
-      })),
+      products: businessDataBefore.products.map(
+        ({ stock: _stock, ...product }) => ({
+          ...product,
+          status: 'sold',
+        }),
+      ),
     });
     expect(await renamedColumnDefinitions(test.db, 'final')).toEqual(
       columnDefinitionsBefore,
@@ -652,10 +759,125 @@ describe('versioned MySQL migrations', () => {
     ).toEqual([{ session_id: 'a'.repeat(64), user_id: 'legacy-user' }]);
     expect(
       await test.db.query(
-        "SELECT status, stock FROM products WHERE product_id = 'legacy-product'",
+        "SELECT status FROM products WHERE product_id = 'legacy-product'",
       ),
-    ).toEqual([{ status: 'sold', stock: 0 }]);
+    ).toEqual([{ status: 'sold' }]);
   });
+
+  it('cuts over compatibility stock after preflight and can safely run twice', async () => {
+    await dropAllTables(test.db);
+    await runMigrations(test.db, migrations.slice(0, -1));
+    await seedPreCutoverProductData(test.db);
+
+    const before = await test.db.query<{
+      product_id: string;
+      status: string;
+      price: number;
+    }>('SELECT product_id, status, price FROM products ORDER BY product_id');
+    expect(await columnNames(test.db, 'products')).toContain('stock');
+
+    await migrate(test.db);
+    expect(await columnNames(test.db, 'products')).not.toContain('stock');
+    expect(
+      await test.db.query<{ isNullable: string; columnDefault: string | null }>(
+        `SELECT is_nullable AS isNullable, column_default AS columnDefault
+           FROM information_schema.columns
+          WHERE table_schema = DATABASE()
+            AND table_name = 'products' AND column_name = 'status'`,
+      ),
+    ).toEqual([{ isNullable: 'NO', columnDefault: 'available' }]);
+    await expect(migrations.at(-1)!.verify(test.db)).rejects.toMatchObject({
+      code: 'MINETENANT_PRODUCT_STOCK_CUTOVER_UNSAFE',
+    });
+    expect(
+      await test.db.query<{
+        columnType: string;
+        characterSetName: string;
+        collationName: string;
+      }>(
+        `SELECT column_type AS columnType,
+                character_set_name AS characterSetName,
+                collation_name AS collationName
+           FROM information_schema.columns
+          WHERE table_schema = DATABASE()
+            AND table_name = 'purchase_transactions' AND column_name = 'request_id'`,
+      ),
+    ).toEqual([
+      {
+        columnType: 'varchar(255)',
+        characterSetName: 'utf8mb4',
+        collationName: 'utf8mb4_0900_bin',
+      },
+    ]);
+    const after = await test.db.query<{
+      product_id: string;
+      status: string;
+      price: number;
+    }>('SELECT product_id, status, price FROM products ORDER BY product_id');
+    expect(after).toEqual(before);
+    const triggers = await test.db.query<{ name: string }>(
+      `SELECT trigger_name AS name FROM information_schema.triggers
+        WHERE trigger_schema = DATABASE() AND event_object_table = 'products'
+        ORDER BY trigger_name`,
+    );
+    expect(triggers.map(({ name }) => name)).toEqual([
+      'products_listing_tombstone_before_delete',
+    ]);
+
+    const snapshot = await applicationSnapshot(test.db);
+    await migrate(test.db);
+    expect(await applicationSnapshot(test.db)).toEqual(snapshot);
+  });
+
+  it.each([
+    'mismatched stock and status',
+    'null product status',
+    'duplicate product transactions',
+  ])(
+    'does not change data or remove stock when preflight finds %s',
+    async (failure) => {
+      await dropAllTables(test.db);
+      await runMigrations(test.db, migrations.slice(0, -1));
+      await seedPreCutoverProductData(test.db);
+
+      if (
+        failure === 'mismatched stock and status' ||
+        failure === 'null product status'
+      ) {
+        await test.db.execute(
+          'DROP TRIGGER products_status_compatibility_before_insert',
+        );
+        await test.db.execute(
+          'DROP TRIGGER products_status_compatibility_before_update',
+        );
+        await test.db.execute(
+          failure === 'null product status'
+            ? "UPDATE products SET status = NULL WHERE product_id = 'product-hoodie'"
+            : "UPDATE products SET stock = 2 WHERE product_id = 'product-hoodie'",
+        );
+      } else {
+        await test.db.execute(
+          'ALTER TABLE purchase_transactions DROP INDEX purchase_transactions_product_id_unique',
+        );
+        await test.db.execute(`INSERT INTO purchase_transactions
+          (transaction_id, request_id, product_id, buyer_user_id, seller_user_id,
+           source, amount, status)
+          VALUES ('duplicate-product-transaction', 'duplicate-product-request',
+                  'product-stool', 'user-buyer', 'user-seller', 'web', 4200, 'paid')`);
+      }
+
+      const before = await test.db.query(
+        'SELECT * FROM products ORDER BY product_id',
+      );
+      await expect(migrate(test.db)).rejects.toMatchObject({
+        code: 'MINETENANT_PRODUCT_STOCK_CUTOVER_UNSAFE',
+      });
+      expect(await columnNames(test.db, 'products')).toContain('stock');
+      expect(
+        await test.db.query('SELECT * FROM products ORDER BY product_id'),
+      ).toEqual(before);
+    },
+  );
 
   it('upgrades Laravel-generated legacy index and foreign-key names', async () => {
     await prepareLegacySchema(test.db, { populated: true });
