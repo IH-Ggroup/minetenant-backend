@@ -73,6 +73,7 @@ describe('Minecraft link code issue API', () => {
 
   it('requires login and rejects request data instead of accepting a caller identity', async () => {
     const guest = createClient(test.app);
+    await expectStatus(await guest.request('/api/v1/auth/csrf-cookie'), 204);
     await expectStatus(
       await guest.request('/api/v1/minecraft-links/codes', { method: 'POST' }),
       401,
@@ -176,8 +177,14 @@ describe('Minecraft link code issue API', () => {
       await client.request('/api/v1/minecraft-links/codes', { method: 'POST' }),
       201,
     );
+    await expectStatus(
+      await app.request('http://localhost/api/v1/minecraft-links/codes', {
+        method: 'GET',
+        headers: { 'X-MineTenant-Origin-Token': originToken },
+      }),
+      405,
+    );
     for (const [path, method] of [
-      ['/api/v1/minecraft-links/codes', 'GET'],
       [
         '/api/v1/minecraft-links/codes/9dc797a3-c48d-4a87-bf5a-b0be676dc723',
         'GET',
