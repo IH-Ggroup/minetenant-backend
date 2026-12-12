@@ -131,6 +131,19 @@ export async function findPurchaseResult(
   return transaction;
 }
 
+export async function findMinecraftPurchaseResult(
+  db: SqlExecutor,
+  requestId: string,
+  buyerId: string,
+): Promise<TransactionRow | undefined> {
+  const [transaction] = await db.query<TransactionRow>(
+    `SELECT * FROM purchase_transactions
+      WHERE request_id = ? AND buyer_user_id = ? AND source = 'minecraft'`,
+    [requestId, buyerId],
+  );
+  return transaction;
+}
+
 export async function purchase(
   db: Database,
   input: PurchaseInput,
