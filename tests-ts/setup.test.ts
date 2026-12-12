@@ -389,7 +389,11 @@ describe('safe migration and initial data setup', () => {
         assertDatabaseReady(test.db, test.config.dbDatabase),
       ).rejects.toMatchObject({ code: 'MINETENANT_SCHEMA_MISMATCH' });
 
-      await createTrigger('BEGIN SET NEW.name = NEW.name; END');
+      // MySQL rejects NEW references in a DELETE trigger at CREATE time, so
+      // use a valid but contract-mismatched body for the readiness check.
+      await createTrigger(
+        'BEGIN SET @unexpected_product_delete = OLD.name; END',
+      );
       await expect(
         assertDatabaseReady(test.db, test.config.dbDatabase),
       ).rejects.toMatchObject({ code: 'MINETENANT_SCHEMA_MISMATCH' });

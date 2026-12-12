@@ -30,6 +30,12 @@ const APPLICATION_TABLES = [
 ] as const;
 const VALID_MIGRATION_HASH =
   '$2b$04$li0g2OT/y7U.0JQbXnC3euNhv2yFedgp/gBodO383UCSuOkZ3Var2';
+// These tests exercise the pre-cutover compatibility schema. The later
+// 0006 migration intentionally removes products.stock, which this suite needs
+// to inspect while validating the earlier status backfill.
+const PRODUCT_STATUS_TEST_MIGRATIONS = migrations.filter(
+  (migration) => migration.version !== '0006_product_stock_cutover',
+);
 
 async function assertTestDatabase(db: Database): Promise<void> {
   const [row] = await db.query<{ databaseName: string | null }>(
@@ -260,7 +266,7 @@ describe('0002 product status migration', () => {
       `SELECT * FROM purchase_transactions ORDER BY transaction_id`,
     );
 
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
 
     expect(
       await test.db.query(
@@ -330,14 +336,16 @@ describe('0002 product status migration', () => {
       await test.db.query<{ version: string }>(
         'SELECT version FROM schema_migrations ORDER BY version',
       ),
-    ).toEqual(migrations.map(({ version }) => ({ version })));
+    ).toEqual(
+      PRODUCT_STATUS_TEST_MIGRATIONS.map(({ version }) => ({ version })),
+    );
 
     const currentSnapshot = await test.db.query(
       `SELECT product_id, price, stock, status, listing_request_id,
               listing_request_fingerprint, deleted_at
          FROM products ORDER BY product_id`,
     );
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
     expect(
       await test.db.query(
         `SELECT product_id, price, stock, status, listing_request_id,
@@ -365,7 +373,9 @@ describe('0002 product status migration', () => {
       1000,
     );
 
-    await expect(runMigrations(test.db, migrations)).rejects.toMatchObject({
+    await expect(
+      runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+    ).rejects.toMatchObject({
       code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
     });
     expect(
@@ -537,7 +547,9 @@ describe('0002 product status migration', () => {
       await insertPrincipals(test.db);
       await arrange();
 
-      await expect(runMigrations(test.db, migrations)).rejects.toMatchObject({
+      await expect(
+        runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+      ).rejects.toMatchObject({
         code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
       });
       expect(
@@ -571,7 +583,9 @@ describe('0002 product status migration', () => {
         ORDER BY ORDINAL_POSITION`,
     );
 
-    await expect(runMigrations(test.db, migrations)).rejects.toMatchObject({
+    await expect(
+      runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+    ).rejects.toMatchObject({
       code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
     });
     expect(
@@ -605,7 +619,9 @@ describe('0002 product status migration', () => {
         ON DELETE CASCADE ON UPDATE RESTRICT
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
-    await expect(runMigrations(test.db, migrations)).rejects.toMatchObject({
+    await expect(
+      runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+    ).rejects.toMatchObject({
       code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
       message: expect.stringMatching(/unexpected foreign key on audit table/i),
     });
@@ -637,7 +653,9 @@ describe('0002 product status migration', () => {
         AND listing_request_fingerprint IS NOT NULL
       )`);
 
-    await expect(runMigrations(test.db, migrations)).rejects.toMatchObject({
+    await expect(
+      runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+    ).rejects.toMatchObject({
       code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
       message: expect.stringMatching(/check constraint name collision/i),
     });
@@ -664,7 +682,9 @@ describe('0002 product status migration', () => {
         ADD CONSTRAINT products_status_check
         CHECK (BINARY status IN (${values}))`);
 
-      await expect(runMigrations(test.db, migrations)).rejects.toMatchObject({
+      await expect(
+        runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+      ).rejects.toMatchObject({
         code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
         message: expect.stringMatching(/check constraint name collision/i),
       });
@@ -694,7 +714,10 @@ describe('0002 product status migration', () => {
       await insertPrincipals(test.db);
 
       await expect(
-        runMigrations(blockedTriggerCreation(test.db, mysqlError), migrations),
+        runMigrations(
+          blockedTriggerCreation(test.db, mysqlError),
+          PRODUCT_STATUS_TEST_MIGRATIONS,
+        ),
       ).rejects.toMatchObject({
         code: 'MINETENANT_PRODUCT_STATUS_MIGRATION_UNSAFE',
         message: expect.stringMatching(message),
@@ -706,7 +729,9 @@ describe('0002 product status migration', () => {
         ),
       ).toEqual([]);
 
-      await expect(runMigrations(test.db, migrations)).resolves.toEqual({
+      await expect(
+        runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS),
+      ).resolves.toEqual({
         appliedVersions: [
           '0002_product_status',
           '0003_username_auth',
@@ -866,7 +891,7 @@ describe('0002 product status migration', () => {
         ('resume-audited-sold', 3, 'resume-audited-transaction', 1,
          UTC_TIMESTAMP(6))`);
 
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
 
     expect(
       await test.db.query(
@@ -922,7 +947,7 @@ describe('0002 product status migration', () => {
       ),
     ).toEqual([]);
 
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
     expect(
       await test.db.query(
         `SELECT product_id, stock, status FROM products ORDER BY product_id`,
@@ -986,7 +1011,7 @@ describe('0002 product status migration', () => {
       1004,
     );
 
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
 
     expect(
       await test.db.query<{ request_id: string }>(
@@ -1087,17 +1112,19 @@ describe('0002 product status migration', () => {
       { version: entityIdColumnsMigration.version },
     ]);
 
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
     expect(
       await test.db.query<{ version: string }>(
         'SELECT version FROM schema_migrations ORDER BY version',
       ),
-    ).toEqual(migrations.map(({ version }) => ({ version })));
+    ).toEqual(
+      PRODUCT_STATUS_TEST_MIGRATIONS.map(({ version }) => ({ version })),
+    );
   }, 120_000);
 
   it('keeps legacy writers compatible while enforcing one-way status transitions', async () => {
     await insertPrincipals(test.db);
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
 
     await insertLegacyProduct(test.db, 'legacy-many', 8, 3000);
     await insertLegacyProduct(test.db, 'legacy-zero', 0, 3100);
@@ -1177,7 +1204,7 @@ describe('0002 product status migration', () => {
 
   it('protects listing tombstones while legacy rows remain physically deletable', async () => {
     await insertPrincipals(test.db);
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
     await insertLegacyProduct(test.db, 'legacy-delete', 1, 1000);
     await test.db.execute(
       `INSERT INTO products
@@ -1276,7 +1303,7 @@ describe('0002 product status migration', () => {
 
   it('creates exact columns, collations, indexes, checks and seller-consistency FK', async () => {
     await insertPrincipals(test.db);
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
 
     const columns = await test.db.query<{
       columnName: string;
@@ -1442,7 +1469,7 @@ describe('0002 product status migration', () => {
       (store_id, user_id, name, description, level, points, sync_status)
       VALUES ('migration-other-store', 'migration-other', '別店舗', '',
               1, 0, 'connected')`);
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
 
     const insertListing = (
       productId: string,
@@ -1587,7 +1614,7 @@ describe('0002 product status migration', () => {
 
   it('enforces one transaction per product, exact seller identity and binary request IDs', async () => {
     await insertPrincipals(test.db);
-    await runMigrations(test.db, migrations);
+    await runMigrations(test.db, PRODUCT_STATUS_TEST_MIGRATIONS);
     for (const productId of [
       'transaction-product-a',
       'transaction-product-b',
