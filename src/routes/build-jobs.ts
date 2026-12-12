@@ -6,7 +6,9 @@ import type { AppEnv } from '../types.js';
 import {
   acknowledgeBuildJob,
   claimBuildJob,
+  getBuildJobOverview,
   requestBuildJob,
+  retryBuildJob,
   serializeBuildJobView,
   type BuildJobAckFailureCode,
 } from '../services/build-jobs.js';
@@ -28,6 +30,24 @@ export function createBuildJobRoutes(
   requireAuth: MiddlewareHandler<AppEnv>,
 ) {
   const routes = new Hono<AppEnv>();
+
+  routes.post('/build-jobs/:jobId/retry', requireAuth, async (c) => {
+    const jobId = c.req.param('jobId');
+    if (!buildJobIdPattern.test(jobId))
+      throw new HttpError(404, '建築jobが見つかりません。', {
+        code: 'BUILD_JOB_NOT_FOUND',
+      });
+    if ((await c.req.text()) !== '')
+      throw new HttpError(422, 'This endpoint does not accept a request body.');
+
+    const job = await retryBuildJob(db, c.get('user')!.user_id, jobId);
+    return c.json({ data: serializeBuildJobView(job) });
+  });
+
+  routes.get('/build-jobs/latest', requireAuth, async (c) => {
+    const data = await getBuildJobOverview(db, c.get('user')!.user_id);
+    return c.json({ data });
+  });
 
   routes.post('/build-jobs', requireAuth, async (c) => {
     const data = await parseJsonBody(c.req.raw);

@@ -42,13 +42,25 @@ export interface BuildJobView {
   updatedAt: string;
 }
 
+type BuildJobViewRow = Pick<
+  BuildJobRow,
+  | 'build_job_id'
+  | 'job_kind'
+  | 'target_level'
+  | 'template_id'
+  | 'status'
+  | 'failure_code'
+  | 'created_at'
+  | 'updated_at'
+>;
+
 function requiredTimestamp(value: BuildJobRow['created_at']): string {
   const timestamp = serializeTimestamp(value);
   if (!timestamp) throw new Error('Build job timestamp is missing.');
   return timestamp;
 }
 
-export function serializeBuildJobView(job: BuildJobRow): BuildJobView {
+export function serializeBuildJobView(job: BuildJobViewRow): BuildJobView {
   const templateNames = {
     'minetenant:store/lv1': 'Lv.1 店舗建築',
     'minetenant:store/lv2_upgrade': 'Lv.2 店舗増築',
@@ -75,6 +87,64 @@ function buildConflict(code: string, message: string): never {
   throw new HttpError(409, message, { code });
 }
 
+function retryBuildJobNotFound(): never {
+  throw new HttpError(404, '建築jobが見つかりません。', {
+    code: 'BUILD_JOB_NOT_FOUND',
+  });
+}
+
+function retryBuildJobForbidden(): never {
+  throw new HttpError(403, 'この建築jobを操作する権限がありません。', {
+    code: 'BUILD_JOB_FORBIDDEN',
+  });
+}
+
+export async function retryBuildJob(
+  db: Database,
+  userId: string,
+  jobId: string,
+): Promise<BuildJobRow> {
+  return db.transaction(async (tx) => {
+    const [job] = await tx.query<BuildJobRow>(
+      'SELECT * FROM minecraft_build_jobs WHERE build_job_id = ? FOR UPDATE',
+      [jobId],
+    );
+    if (!job) retryBuildJobNotFound();
+
+    const [store] = await tx.query<{ user_id: string }>(
+      'SELECT user_id FROM stores WHERE store_id = ?',
+      [job.store_id],
+    );
+    if (!store || store.user_id !== userId) retryBuildJobForbidden();
+
+    if (job.status === 'pending') return job;
+    if (job.status !== 'failed')
+      buildConflict(
+        'BUILD_JOB_STATE_CONFLICT',
+        'Only a failed build job can be retried.',
+      );
+
+    const updated = await tx.execute(
+      `UPDATE minecraft_build_jobs
+          SET status = 'pending', lease_token_hash = NULL,
+              lease_expires_at = NULL, attempt_count = 0,
+              failure_code = NULL, completed_at = NULL, failed_at = NULL,
+              retry_count = retry_count + 1
+        WHERE build_job_id = ? AND status = 'failed'`,
+      [jobId],
+    );
+    if (updated.affectedRows !== 1)
+      throw new Error('Build job retry did not update exactly one row.');
+
+    const [retried] = await tx.query<BuildJobRow>(
+      'SELECT * FROM minecraft_build_jobs WHERE build_job_id = ?',
+      [jobId],
+    );
+    if (!retried) throw new Error('Retried build job was not found.');
+    return retried;
+  });
+}
+
 async function completedBuildLevel(
   db: SqlExecutor,
   storeId: string,
@@ -85,9 +155,15 @@ async function completedBuildLevel(
       ORDER BY target_level`,
     [storeId],
   );
-  const completed = new Set(
+  return builtLevelFromCompletedTargets(
     rows.map(({ target_level }) => Number(target_level)),
   );
+}
+
+function builtLevelFromCompletedTargets(
+  targetLevels: Iterable<number>,
+): number {
+  const completed = new Set(targetLevels);
   let level = 0;
   while (completed.has(level + 1)) level += 1;
   return level;
@@ -393,4 +469,65 @@ export async function claimBuildJob(
       leaseExpiresAt: requiredTimestamp(leased.lease_expires_at),
     };
   });
+}
+
+export interface BuildJobOverview {
+  storeLevel: number;
+  builtLevel: number;
+  nextBuildableLevel: number | null;
+  canRequestBuild: boolean;
+  job: BuildJobView | null;
+}
+
+type BuildJobOverviewRow = {
+  store_points: StoreRow['points'];
+  has_listing_history: number;
+} & (BuildJobViewRow | { build_job_id: null });
+
+export async function getBuildJobOverview(
+  db: Database,
+  userId: string,
+): Promise<BuildJobOverview> {
+  // A single statement keeps Store, listing history, and job state on one snapshot.
+  const rows = await db.query<BuildJobOverviewRow>(
+    `SELECT s.points AS store_points,
+            EXISTS(SELECT 1 FROM products AS p
+                    WHERE p.store_id = s.store_id) AS has_listing_history,
+            j.build_job_id, j.job_kind, j.target_level, j.template_id,
+            j.status, j.failure_code, j.created_at, j.updated_at
+       FROM stores AS s
+       LEFT JOIN minecraft_build_jobs AS j ON j.store_id = s.store_id
+      WHERE s.user_id = ?
+      ORDER BY j.created_at DESC, j.build_job_id DESC`,
+    [userId],
+  );
+  const store = rows[0];
+  if (!store) userStoreNotReady();
+
+  const jobs = rows.filter(
+    (row): row is BuildJobOverviewRow & BuildJobViewRow =>
+      row.build_job_id !== null,
+  );
+  const storeLevel = levelForPoints(Number(store.store_points));
+  const builtLevel = builtLevelFromCompletedTargets(
+    jobs
+      .filter((job) => job.status === 'completed')
+      .map((job) => Number(job.target_level)),
+  );
+  const targetLevel = builtLevel + 1;
+  const nextBuildableLevel =
+    targetLevel <= storeLevel &&
+    targetLevel <= 2 &&
+    (targetLevel !== 1 || store.has_listing_history === 1)
+      ? targetLevel
+      : null;
+  const hasOutstandingJob = jobs.some((job) => job.status !== 'completed');
+
+  return {
+    storeLevel,
+    builtLevel,
+    nextBuildableLevel,
+    canRequestBuild: nextBuildableLevel !== null && !hasOutstandingJob,
+    job: jobs[0] ? serializeBuildJobView(jobs[0]) : null,
+  };
 }
