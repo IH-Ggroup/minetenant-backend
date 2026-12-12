@@ -9,6 +9,7 @@ import {
 } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { Database, SqlExecutor } from '../src/db.js';
+import { consumeMinecraftLinkCode } from '../src/services/minecraft-link-consume.js';
 import {
   createClient,
   createTestApp,
@@ -195,6 +196,57 @@ describe('Minecraft link consume API', () => {
       'SELECT minecraft_uuid FROM minecraft_links',
     );
     expect(links).toHaveLength(1);
+  });
+
+  it('retries one deadlocked consume transaction when no link conflict was committed', async () => {
+    const code = '2345-6789-ABCD';
+    const dbQuery = vi.fn(async (sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM minecraft_link_codes WHERE code_hash')) {
+        return [{ code_id: 'code-id', user_id: 'user-seller' }];
+      }
+      return [];
+    });
+    const txQuery = vi.fn(async (sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM users')) return [{ user_id: 'user-seller' }];
+      if (sql.includes('FROM minecraft_link_codes')) {
+        return [
+          {
+            code_id: 'code-id',
+            user_id: 'user-seller',
+            consumed_at: null,
+            is_expired: 0,
+          },
+        ];
+      }
+      return [];
+    });
+    const tx: SqlExecutor = {
+      query: (sql, params) => txQuery(sql, params) as never,
+      execute: vi.fn(async () => ({ affectedRows: 1 })),
+    };
+    let transactionCount = 0;
+    const db = {
+      query: (sql: string, params: unknown[]) => dbQuery(sql, params) as never,
+      execute: vi.fn(),
+      withConnection: vi.fn(),
+      close: vi.fn(),
+      transaction: vi.fn(
+        async (callback: (executor: SqlExecutor) => Promise<void>) => {
+          transactionCount += 1;
+          if (transactionCount === 1) {
+            throw Object.assign(new Error('Deadlock.'), {
+              code: 'ER_LOCK_DEADLOCK',
+            });
+          }
+          return callback(tx);
+        },
+      ),
+    } as unknown as Database;
+
+    await consumeMinecraftLinkCode(db, { code, minecraftUuid: uuidA });
+
+    expect(transactionCount).toBe(2);
+    expect(tx.execute).toHaveBeenCalledTimes(2);
   });
 
   it('rolls back the link insert if consuming the code fails', async () => {
