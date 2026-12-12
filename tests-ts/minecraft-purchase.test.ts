@@ -8,7 +8,7 @@ import {
 } from './helpers.js';
 import { purchase as createPurchase } from '../src/services/purchases.js';
 
-const buyerUuid = '22222222-2222-4222-8222-222222222222';
+const buyerUuid = 'a2b22222-2222-4222-8222-2222222222a2';
 
 describe('Minecraft purchase API', () => {
   let test: TestApp;

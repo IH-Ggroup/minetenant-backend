@@ -12,6 +12,7 @@ describe('atomic MySQL purchases and deletion races', () => {
   const playerUuids: Record<string, string> = {
     'user-buyer': '22222222-2222-4222-8222-222222222222',
     'user-seller': '11111111-1111-4111-8111-111111111111',
+    'user-without-store': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   };
 
   beforeAll(async () => {
@@ -253,6 +254,10 @@ describe('atomic MySQL purchases and deletion races', () => {
              '店舗なし購入者', password_hash, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
         FROM users
        WHERE user_id = 'user-buyer'`);
+    await test.db.execute(
+      'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+      ['user-without-store', playerUuids['user-without-store']],
+    );
 
     const response = await purchase(
       'product-hoodie',
@@ -354,6 +359,7 @@ describe('atomic MySQL purchases and deletion races', () => {
     await expectStatus(response, 404);
     expect(await response.json()).toEqual({
       message: '商品が見つかりません。',
+      code: 'PRODUCT_NOT_FOUND',
     });
     expect(await productState('product-hoodie')).toEqual({
       stock: 1,
