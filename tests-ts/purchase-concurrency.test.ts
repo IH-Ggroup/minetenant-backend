@@ -9,12 +9,21 @@ import {
 
 describe('atomic MySQL purchases and deletion races', () => {
   let test: TestApp;
+  const playerUuids: Record<string, string> = {
+    'user-buyer': '22222222-2222-4222-8222-222222222222',
+    'user-seller': '11111111-1111-4111-8111-111111111111',
+  };
 
   beforeAll(async () => {
     test = await createTestApp({ salePoints: 777 });
   });
   beforeEach(async () => {
     await test.reset();
+    await test.db.execute(
+      `INSERT INTO minecraft_links (user_id, minecraft_uuid)
+       VALUES ('user-buyer', ?), ('user-seller', ?)`,
+      [playerUuids['user-buyer'], playerUuids['user-seller']],
+    );
   });
   afterAll(async () => {
     await test?.close();
@@ -27,8 +36,9 @@ describe('atomic MySQL purchases and deletion races', () => {
         Authorization: `Bearer ${TEST_FABRIC_SERVER_TOKEN}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'X-MineTenant-Player-UUID': playerUuids[buyerId]!,
       },
-      body: JSON.stringify({ productId, buyerId, requestId }),
+      body: JSON.stringify({ productId, requestId }),
     });
   }
 

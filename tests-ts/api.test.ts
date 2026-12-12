@@ -16,6 +16,8 @@ const productPayload = {
   theme: 'moss',
   emoji: '🧰',
 };
+const minecraftPlayerBuyer = '22222222-2222-4222-8222-222222222222';
+const minecraftPlayerSeller = '11111111-1111-4111-8111-111111111111';
 
 async function body(response: Response, status = 200) {
   await expectStatus(response, status);
@@ -33,6 +35,11 @@ describe('Hono API on MySQL', () => {
   });
   beforeEach(async () => {
     await test.reset();
+    await test.db.execute(
+      `INSERT INTO minecraft_links (user_id, minecraft_uuid)
+       VALUES ('user-buyer', ?), ('user-seller', ?)`,
+      [minecraftPlayerBuyer, minecraftPlayerSeller],
+    );
     buyer = createClient(test.app);
     seller = createClient(test.app);
     guest = createClient(test.app);
@@ -42,6 +49,20 @@ describe('Hono API on MySQL', () => {
   afterAll(async () => {
     await test?.close();
   });
+
+  function minecraftPurchase(
+    payload: unknown,
+    minecraftUuid = minecraftPlayerBuyer,
+  ) {
+    return guest.request('/api/v1/minecraft/purchases', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-MineTenant-Player-UUID': minecraftUuid,
+      },
+      body: JSON.stringify(payload),
+    });
+  }
 
   it('rejects bracketed multipart identity/source fields instead of replacing them with defaults', async () => {
     const listing = new FormData();
@@ -126,30 +147,26 @@ describe('Hono API on MySQL', () => {
     ).toBe('sold');
   });
 
-  it('allows empty prohibited values while fixing the Minecraft purchase source', async () => {
-    const payload = {
-      productId: 'product-hoodie',
-      buyerId: 'user-buyer',
-      requestId: 'empty-source',
-    };
-    const first = await body(
-      await guest.json('/api/v1/minecraft/purchases', 'POST', {
-        ...payload,
-        source: {},
-      }),
-      201,
-    );
-    expect(first.data.source).toBe('minecraft');
-    for (const source of [null, '', []]) {
-      expect(
-        await body(
-          await guest.json('/api/v1/minecraft/purchases', 'POST', {
-            ...payload,
-            source,
-          }),
-        ),
-      ).toEqual(first);
+  it('rejects client-supplied Minecraft buyer and purchase source fields', async () => {
+    for (const payload of [
+      {
+        productId: 'product-hoodie',
+        requestId: 'extra-buyer',
+        buyerId: 'user-buyer',
+      },
+      {
+        productId: 'product-hoodie',
+        requestId: 'extra-source',
+        source: 'minecraft',
+      },
+    ]) {
+      const response = await minecraftPurchase(payload);
+      expect((await body(response, 422)).errors).toBeDefined();
     }
+    expect(
+      (await body(await guest.request('/api/v1/products/product-hoodie'))).data
+        .status,
+    ).toBe('available');
   });
 
   it('preserves the Fabric health endpoint and credentialed CORS preflight', async () => {
@@ -861,16 +878,17 @@ describe('Hono API on MySQL', () => {
         productId: 'product-stool',
         requestId: 'shared-id',
       }),
-      guest.json('/api/v1/minecraft/purchases', 'POST', {
+      minecraftPurchase({
         productId: 'product-hoodie',
-        buyerId: 'user-buyer',
         requestId: 'shared-id',
       }),
-      guest.json('/api/v1/minecraft/purchases', 'POST', {
-        productId: 'product-hoodie',
-        buyerId: 'user-seller',
-        requestId: 'shared-id',
-      }),
+      minecraftPurchase(
+        {
+          productId: 'product-hoodie',
+          requestId: 'shared-id',
+        },
+        minecraftPlayerSeller,
+      ),
     ];
     for (const response of await Promise.all(requests))
       expect((await body(response, 409)).code).toBe('REQUEST_ID_CONFLICT');
@@ -985,22 +1003,23 @@ describe('Hono API on MySQL', () => {
   it('keeps Fabric-authenticated purchases source-fixed, idempotent and shared with web', async () => {
     const payload = {
       productId: 'product-hoodie',
-      buyerId: 'user-buyer',
       requestId: 'minecraft-purchase',
     };
-    const first = await body(
-      await guest.json('/api/v1/minecraft/purchases', 'POST', payload),
-      201,
-    );
+    const first = await body(await minecraftPurchase(payload), 201);
     expect(first.data).toMatchObject({
-      source: 'minecraft',
+      requestId: 'minecraft-purchase',
+      productId: 'product-hoodie',
       status: 'paid',
     });
-    expect(
-      await body(
-        await guest.json('/api/v1/minecraft/purchases', 'POST', payload),
-      ),
-    ).toEqual(first);
+    expect(Object.keys(first.data).sort()).toEqual([
+      'amount',
+      'createdAt',
+      'id',
+      'productId',
+      'requestId',
+      'status',
+    ]);
+    expect(await body(await minecraftPurchase(payload))).toEqual(first);
     expect(
       (await body(await guest.request('/api/v1/products/product-hoodie'))).data
         .status,
@@ -1012,7 +1031,7 @@ describe('Hono API on MySQL', () => {
       (await body(await guest.request('/api/v1/stores/store-yamada'))).data,
     ).toMatchObject({ points: 90, level: 1 });
     const wrongSource = await body(
-      await guest.json('/api/v1/minecraft/purchases', 'POST', {
+      await minecraftPurchase({
         ...payload,
         source: 'web',
       }),
@@ -1020,7 +1039,7 @@ describe('Hono API on MySQL', () => {
     );
     expect(wrongSource.errors).toHaveProperty('source');
     const invalid = await body(
-      await guest.json('/api/v1/minecraft/purchases', 'POST', {
+      await minecraftPurchase({
         productId: {},
         buyerId: 'missing',
         requestId: '',

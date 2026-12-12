@@ -1,13 +1,18 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { Database } from '../db.js';
 import {
+  HttpError,
+  minecraftAccountNotLinked,
+  minecraftPurchaseProductNotFound,
   minecraftStoreNotFound,
   purchaseResultNotFound,
 } from '../domain/errors.js';
 import {
   serializeProduct,
   serializeTransaction,
+  serializeTimestamp,
 } from '../domain/serializers.js';
+import type { TransactionRow } from '../domain/types.js';
 import { parseBody, Validator } from '../domain/validation.js';
 import {
   listMinecraftStoreProducts,
@@ -21,6 +26,8 @@ import {
 import type { AppEnv } from '../types.js';
 
 const purchaseRequestIdPattern = /^[A-Za-z0-9._:-]{1,100}$/;
+const minecraftIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
+const minecraftUuidPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function rejectUnexpectedFields(
   validator: Validator,
@@ -31,6 +38,17 @@ function rejectUnexpectedFields(
     if (!allowedFields.has(field))
       validator.add(field, 'この項目は指定できません。');
   }
+}
+
+function serializeMinecraftPurchase(transaction: TransactionRow) {
+  return {
+    id: transaction.transaction_id,
+    requestId: transaction.request_id,
+    productId: transaction.product_id,
+    amount: Number(transaction.amount),
+    status: transaction.status,
+    createdAt: serializeTimestamp(transaction.created_at),
+  };
 }
 
 export function createPurchaseRoutes(
@@ -133,41 +151,72 @@ export function createPurchaseRoutes(
   });
 
   routes.post('/minecraft/purchases', async (c) => {
-    const validator = new Validator(await parseBody(c.req.raw));
+    const data = await parseBody(c.req.raw, {
+      preserveStrings: ['productId', 'requestId'],
+    });
+    const validator = new Validator(data);
+    rejectUnexpectedFields(
+      validator,
+      data,
+      new Set(['productId', 'requestId']),
+    );
     const productId = validator.string('productId', {
       required: true,
+      max: 64,
       messages: { required: '購入する商品を指定してください。' },
-    });
-    const buyerId = validator.string('buyerId', {
-      required: true,
-      messages: { required: '購入者を指定してください。' },
     });
     const requestId = validator.string('requestId', {
       required: true,
-      max: 100,
+      max: 255,
       messages: {
         required: '購入リクエストIDを指定してください。',
-        max: '購入リクエストIDは100文字以内で指定してください。',
+        max: '購入リクエストIDは255文字以内で指定してください。',
       },
     });
-    validator.prohibited('source', 'Minecraft購入では購入元を指定できません。');
-    if (buyerId !== undefined) {
-      const [buyer] = await db.query<{ user_id: string }>(
-        'SELECT user_id FROM users WHERE user_id = ?',
-        [buyerId],
+    if (productId !== undefined && !minecraftIdPattern.test(productId))
+      validator.add('productId', '商品IDの形式が正しくありません。');
+    const minecraftUuid = c.req.header('X-MineTenant-Player-UUID');
+    if (!minecraftUuid || !minecraftUuidPattern.test(minecraftUuid))
+      validator.add(
+        'minecraftUuid',
+        'Minecraft UUIDの形式が正しくありません。',
       );
-      if (!buyer)
-        validator.add('buyerId', '指定された購入者が見つかりません。');
-    }
     validator.throwIfInvalid();
-    const result = await purchase(db, {
+
+    const [buyer] = await db.query<{ user_id: string }>(
+      'SELECT user_id FROM minecraft_links WHERE minecraft_uuid = ? LIMIT 1',
+      [minecraftUuid],
+    );
+    if (!buyer) minecraftAccountNotLinked();
+
+    const input = {
       productId: productId!,
-      buyerId: buyerId!,
+      buyerId: buyer.user_id,
       requestId: requestId!,
-      source: 'minecraft',
-    });
+      source: 'minecraft' as const,
+    };
+    if (!purchaseRequestIdPattern.test(requestId!)) {
+      const transaction = await replayPurchase(db, input);
+      if (transaction)
+        return c.json({ data: serializeMinecraftPurchase(transaction) }, 200);
+      validator.add(
+        'requestId',
+        '新しい購入リクエストIDは英数字と._:-のみを使い、100文字以内で指定してください。',
+      );
+      validator.throwIfInvalid();
+    }
+
+    const result = await (async () => {
+      try {
+        return await purchase(db, input);
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404)
+          minecraftPurchaseProductNotFound();
+        throw error;
+      }
+    })();
     return c.json(
-      { data: serializeTransaction(result.transaction) },
+      { data: serializeMinecraftPurchase(result.transaction) },
       result.created ? 201 : 200,
     );
   });

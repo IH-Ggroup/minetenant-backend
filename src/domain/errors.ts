@@ -85,6 +85,18 @@ export function minecraftUuidAlreadyLinked(): never {
   );
 }
 
+export function minecraftAccountNotLinked(): never {
+  throw new HttpError(409, 'Minecraftアカウントが連携されていません。', {
+    code: 'MINECRAFT_ACCOUNT_NOT_LINKED',
+  });
+}
+
+export function minecraftPurchaseProductNotFound(): never {
+  throw new HttpError(404, '商品が見つかりません。', {
+    code: 'PRODUCT_NOT_FOUND',
+  });
+}
+
 export function selfPurchase(): never {
   const message = '自分が出品した商品は購入できません。';
   throw new HttpError(422, message, {
