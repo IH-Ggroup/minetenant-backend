@@ -9,6 +9,7 @@ import {
 import { purchase as createPurchase } from '../src/services/purchases.js';
 
 const buyerUuid = 'a2b22222-2222-4222-8222-2222222222a2';
+const sellerUuid = '11111111-1111-4111-8111-111111111111';
 
 describe('Minecraft purchase API', () => {
   let test: TestApp;
@@ -22,8 +23,9 @@ describe('Minecraft purchase API', () => {
   beforeEach(async () => {
     await test.reset();
     await test.db.execute(
-      'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
-      ['user-buyer', buyerUuid],
+      `INSERT INTO minecraft_links (user_id, minecraft_uuid)
+       VALUES ('user-buyer', ?), ('user-seller', ?)`,
+      [buyerUuid, sellerUuid],
     );
     buyer = createClient(test.app);
     server = createClient(test.app);
@@ -43,6 +45,16 @@ describe('Minecraft purchase API', () => {
       },
       body: JSON.stringify(payload),
     });
+  }
+
+  function purchaseResult(
+    requestId: string,
+    uuid = buyerUuid,
+  ): Promise<Response> {
+    return server.request(
+      `/api/v1/minecraft/purchases/requests/${encodeURIComponent(requestId)}`,
+      { headers: { 'X-MineTenant-Player-UUID': uuid } },
+    );
   }
 
   async function body(response: Response, status = 200) {
@@ -215,5 +227,83 @@ describe('Minecraft purchase API', () => {
         )
       )[0]?.status,
     ).toBe('sold');
+  });
+
+  it('returns only the linked player’s committed Minecraft purchase without writes', async () => {
+    const payload = {
+      productId: 'product-hoodie',
+      requestId: 'minecraft-result-1',
+    };
+    const created = await body(await purchase(payload), 201);
+    const snapshot = async () => ({
+      products: await test.db.query(
+        'SELECT product_id, status, stock FROM products ORDER BY product_id',
+      ),
+      stores: await test.db.query(
+        'SELECT store_id, points, level FROM stores ORDER BY store_id',
+      ),
+      transactions: await test.db.query(
+        'SELECT transaction_id, request_id, source FROM purchase_transactions ORDER BY transaction_id',
+      ),
+    });
+    const before = await snapshot();
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const result = await body(await purchaseResult(payload.requestId));
+      expect(result).toEqual(created);
+    }
+    expect(await snapshot()).toEqual(before);
+
+    const otherPlayer = await purchaseResult(payload.requestId, sellerUuid);
+    const missing = await purchaseResult('minecraft-result-missing');
+    for (const response of [otherPlayer, missing]) {
+      await expectStatus(response, 404);
+      expect(await response.json()).toEqual({
+        message: '購入結果が見つかりません。',
+        code: 'MINECRAFT_PURCHASE_RESULT_NOT_FOUND',
+      });
+    }
+  });
+
+  it('does not expose web purchases and supports encoded legacy request IDs', async () => {
+    const webBuyer = createClient(test.app);
+    await expectStatus(await webBuyer.login('seller'), 200);
+    await expectStatus(
+      await webBuyer.json(
+        '/api/v1/products/product-pendant/purchases',
+        'POST',
+        {
+          requestId: 'same-web-request',
+        },
+      ),
+      201,
+    );
+    await expectStatus(
+      await purchaseResult('same-web-request', sellerUuid),
+      404,
+    );
+
+    const legacyRequestId = 'legacy / minecraft result';
+    await createPurchase(test.db, {
+      productId: 'product-hoodie',
+      buyerId: 'user-buyer',
+      source: 'minecraft',
+      requestId: legacyRequestId,
+    });
+    const legacy = await body(await purchaseResult(legacyRequestId));
+    expect(legacy.data.requestId).toBe(legacyRequestId);
+  });
+
+  it('validates the player UUID and reports an unlinked identity before lookup', async () => {
+    await expectStatus(
+      await purchaseResult('result-1', '33333333-3333-4333-8333-333333333333'),
+      409,
+    );
+    const invalid = await server.request(
+      '/api/v1/minecraft/purchases/requests/result-1',
+      { headers: { 'X-MineTenant-Player-UUID': buyerUuid.toUpperCase() } },
+    );
+    await expectStatus(invalid, 422);
+    expect((await invalid.json()).errors).toHaveProperty('minecraftUuid');
   });
 });

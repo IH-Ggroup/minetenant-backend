@@ -97,6 +97,12 @@ export function minecraftPurchaseProductNotFound(): never {
   });
 }
 
+export function minecraftPurchaseResultNotFound(): never {
+  throw new HttpError(404, '購入結果が見つかりません。', {
+    code: 'MINECRAFT_PURCHASE_RESULT_NOT_FOUND',
+  });
+}
+
 export function selfPurchase(): never {
   const message = '自分が出品した商品は購入できません。';
   throw new HttpError(422, message, {
