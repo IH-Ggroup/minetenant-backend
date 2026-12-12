@@ -184,11 +184,14 @@ describe('Minecraft link code issue API', () => {
       }),
       405,
     );
+    await expectStatus(
+      await app.request(
+        'http://localhost/api/v1/minecraft-links/codes/9dc797a3-c48d-4a87-bf5a-b0be676dc723',
+        { headers: { 'X-MineTenant-Origin-Token': originToken } },
+      ),
+      401,
+    );
     for (const [path, method] of [
-      [
-        '/api/v1/minecraft-links/codes/9dc797a3-c48d-4a87-bf5a-b0be676dc723',
-        'GET',
-      ],
       ['/api/v1/minecraft/links/consume', 'POST'],
       ['/api/v1/unknown', 'GET'],
     ] as const) {
