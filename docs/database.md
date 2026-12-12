@@ -887,7 +887,8 @@ cutoverは次の停止手順を変えません。
    1件以下であることを再確認する。不一致があれば自動修正せず中断する。
 4. `status`を`NOT NULL DEFAULT 'available'`に確定する。互換`BEFORE INSERT` /
    `BEFORE UPDATE` triggerを削除し、その後に物理`stock`列を削除する。出品tombstoneを守る
-   `BEFORE DELETE` triggerは残す。
+   `BEFORE DELETE` triggerは残す。このDDLは旧API停止後・新binary起動前に実行し、移行中は全APIを
+   停止したままにする。
 5. `stock`を参照しないB-PRODUCT-CUTOVER版binaryをdeployする。旧binaryは再deploy・再起動しない。
 6. schema、migration履歴、Product / Transaction件数、代表的なreadをpost-verifyしてから全APIを再開する。
 
