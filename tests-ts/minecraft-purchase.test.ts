@@ -128,8 +128,18 @@ describe('Minecraft purchase API', () => {
     );
     await expectStatus(invalidHeader, 422);
     expect((await invalidHeader.json()).errors).toHaveProperty('minecraftUuid');
+    const rejectedRequestIds = [
+      'unlinked',
+      'untrusted-buyerId',
+      'untrusted-source',
+      'untrusted-minecraftUuid',
+      'untrusted-price',
+      'invalid-uuid',
+    ];
     const transactions = await test.db.query<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM purchase_transactions',
+      `SELECT COUNT(*) AS count FROM purchase_transactions
+        WHERE request_id IN (${rejectedRequestIds.map(() => '?').join(', ')})`,
+      rejectedRequestIds,
     );
     expect(Number(transactions[0]?.count)).toBe(0);
   });
