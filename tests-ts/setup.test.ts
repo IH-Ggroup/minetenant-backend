@@ -9,7 +9,7 @@ import { migrate } from '../scripts/migrate.js';
 import { seedDemo } from '../scripts/seed.js';
 import { createApp } from '../src/app.js';
 import { runAuthBackfill } from '../src/db/auth-backfill.js';
-import { PRODUCT_STATUS_TRIGGER_CONTRACTS } from '../src/db/product-status-trigger-contract.js';
+import { PRODUCT_FINAL_TRIGGER_CONTRACTS } from '../src/db/product-status-trigger-contract.js';
 import {
   assertDatabaseReady,
   inspectDatabaseReadiness,
@@ -198,7 +198,7 @@ describe('safe migration and initial data setup', () => {
     });
     expect(
       await test.db.query(
-        `SELECT product_id, status, stock, listing_request_id,
+        `SELECT product_id, status, listing_request_id,
                 listing_request_fingerprint, deleted_at
            FROM products ORDER BY product_id`,
       ),
@@ -206,7 +206,6 @@ describe('safe migration and initial data setup', () => {
       {
         product_id: 'product-hoodie',
         status: 'available',
-        stock: 1,
         listing_request_id: null,
         listing_request_fingerprint: null,
         deleted_at: null,
@@ -214,7 +213,6 @@ describe('safe migration and initial data setup', () => {
       {
         product_id: 'product-lamp',
         status: 'available',
-        stock: 1,
         listing_request_id: null,
         listing_request_fingerprint: null,
         deleted_at: null,
@@ -222,7 +220,6 @@ describe('safe migration and initial data setup', () => {
       {
         product_id: 'product-notebook',
         status: 'sold',
-        stock: 0,
         listing_request_id: null,
         listing_request_fingerprint: null,
         deleted_at: null,
@@ -230,7 +227,6 @@ describe('safe migration and initial data setup', () => {
       {
         product_id: 'product-pendant',
         status: 'available',
-        stock: 1,
         listing_request_id: null,
         listing_request_fingerprint: null,
         deleted_at: null,
@@ -238,7 +234,6 @@ describe('safe migration and initial data setup', () => {
       {
         product_id: 'product-stool',
         status: 'sold',
-        stock: 0,
         listing_request_id: null,
         listing_request_fingerprint: null,
         deleted_at: null,
@@ -246,7 +241,6 @@ describe('safe migration and initial data setup', () => {
       {
         product_id: 'product-toolbag',
         status: 'available',
-        stock: 1,
         listing_request_id: null,
         listing_request_fingerprint: null,
         deleted_at: null,
@@ -309,7 +303,7 @@ describe('safe migration and initial data setup', () => {
     expect(await rowCounts()).toEqual([2, 2, 6, 1]);
   });
 
-  it('keeps the database constraints that prevent lost history, invalid stock and duplicate purchases', async () => {
+  it('keeps the database constraints that prevent lost history and duplicate purchases', async () => {
     const before = await snapshot();
     await expect(
       test.db.execute(
@@ -318,13 +312,9 @@ describe('safe migration and initial data setup', () => {
     ).rejects.toMatchObject({ code: 'ER_ROW_IS_REFERENCED_2' });
     await expect(
       test.db.execute(
-        "UPDATE products SET stock = -1 WHERE product_id = 'product-hoodie'",
+        "UPDATE products SET status = 'unknown' WHERE product_id = 'product-hoodie'",
       ),
-    ).rejects.toMatchObject({
-      code: expect.stringMatching(
-        /ER_(WARN_DATA_OUT_OF_RANGE|SIGNAL_EXCEPTION)/,
-      ),
-    });
+    ).rejects.toMatchObject({ code: 'ER_CHECK_CONSTRAINT_VIOLATED' });
     await expect(
       test.db.execute(`INSERT INTO purchase_transactions
             (transaction_id, request_id, product_id, buyer_user_id, seller_user_id, source, amount, status)
@@ -385,10 +375,8 @@ describe('safe migration and initial data setup', () => {
     },
   );
 
-  it('rejects startup readiness when a compatibility trigger is missing or modified', async () => {
-    const trigger = PRODUCT_STATUS_TRIGGER_CONTRACTS.find(
-      ({ event }) => event === 'UPDATE',
-    )!;
+  it('rejects startup readiness when the product tombstone trigger is missing or modified', async () => {
+    const trigger = PRODUCT_FINAL_TRIGGER_CONTRACTS[0]!;
     const createTrigger = (statement: string) =>
       test.db.execute(
         `CREATE TRIGGER \`${trigger.name}\` ${trigger.timing} ${trigger.event}

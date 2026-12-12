@@ -237,7 +237,7 @@ describe('Minecraft purchase API', () => {
     const created = await body(await purchase(payload), 201);
     const snapshot = async () => ({
       products: await test.db.query(
-        'SELECT product_id, status, stock FROM products ORDER BY product_id',
+        'SELECT product_id, status FROM products ORDER BY product_id',
       ),
       stores: await test.db.query(
         'SELECT store_id, points, level FROM stores ORDER BY store_id',

@@ -178,7 +178,7 @@ export async function purchase(
 
       await tx.execute(
         `UPDATE products
-          SET status = 'sold', stock = 0, updated_at = UTC_TIMESTAMP()
+          SET status = 'sold', updated_at = UTC_TIMESTAMP()
           WHERE product_id = ?`,
         [product.product_id],
       );
@@ -215,7 +215,7 @@ export async function purchase(
     });
   } catch (error) {
     // Distinct products can race on the global request_id unique index. The
-    // losing transaction has rolled back its stock/growth updates at this point.
+    // losing transaction has rolled back its status/growth updates at this point.
     const sqlError = error as { errno?: number; message?: string };
     if (
       sqlError.errno !== 1062 ||

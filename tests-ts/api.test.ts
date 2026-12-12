@@ -388,12 +388,12 @@ describe('Hono API on MySQL', () => {
     );
     await test.db.execute(
       `INSERT INTO products
-        (product_id, store_id, user_id, name, description, price, stock,
+        (product_id, store_id, user_id, name, description, price,
          status, category, theme, emoji, created_at, updated_at)
        VALUES ${ids
          .map(
            () =>
-             "(?, 'store-mine', 'user-seller', ?, '', 1000, 1, 'available', 'hobby', 'forest', '📦', '2026-11-01 00:00:00', '2026-11-01 00:00:00')",
+             "(?, 'store-mine', 'user-seller', ?, '', 1000, 'available', 'hobby', 'forest', '📦', '2026-11-01 00:00:00', '2026-11-01 00:00:00')",
          )
          .join(', ')}`,
       ids.flatMap((id) => [id, id]),
@@ -1105,10 +1105,10 @@ describe('Hono API on MySQL', () => {
     });
     await test.db.execute(
       `INSERT INTO products
-        (product_id, store_id, user_id, name, description, price, stock,
+        (product_id, store_id, user_id, name, description, price,
          status, category, theme, emoji, deleted_at, created_at, updated_at)
        VALUES ('dashboard-deleted', 'store-mine', 'user-seller',
-               '削除済み商品', '', 1000, 1, 'available', 'hobby', 'forest',
+               '削除済み商品', '', 1000, 'available', 'hobby', 'forest',
                '📦', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
     );
     const dashboard = await body(
@@ -1153,9 +1153,9 @@ describe('Hono API on MySQL', () => {
     for (let index = 0; index < 6; index++) {
       await test.db.execute(
         `INSERT INTO products
-          (product_id, store_id, user_id, name, description, price, stock,
+          (product_id, store_id, user_id, name, description, price,
            status, category, theme, emoji, created_at, updated_at)
-         VALUES (?, 'store-mine', 'user-seller', ?, '', 1000, 0,
+         VALUES (?, 'store-mine', 'user-seller', ?, '', 1000,
                  'sold', 'hobby', 'forest', '📦', ?, ?)`,
         [
           `history-product-${index}`,
