@@ -51,6 +51,40 @@ export function purchaseResultNotFound(): never {
   throw new HttpError(404, '購入結果が見つかりません。');
 }
 
+export function minecraftLinkCodeNotFound(): never {
+  throw new HttpError(404, 'Minecraft連携コードが見つかりません。', {
+    code: 'MINECRAFT_LINK_CODE_NOT_FOUND',
+  });
+}
+
+export function minecraftLinkCodeExpired(): never {
+  throw new HttpError(410, 'Minecraft連携コードの有効期限が切れています。', {
+    code: 'MINECRAFT_LINK_CODE_EXPIRED',
+  });
+}
+
+export function minecraftLinkCodeUsed(): never {
+  throw new HttpError(409, 'Minecraft連携コードはすでに使用されています。', {
+    code: 'MINECRAFT_LINK_CODE_USED',
+  });
+}
+
+export function minecraftAccountAlreadyLinked(): never {
+  throw new HttpError(409, 'Minecraftアカウントはすでに連携されています。', {
+    code: 'MINECRAFT_ACCOUNT_ALREADY_LINKED',
+  });
+}
+
+export function minecraftUuidAlreadyLinked(): never {
+  throw new HttpError(
+    409,
+    'このMinecraftアカウントはすでに連携されています。',
+    {
+      code: 'MINECRAFT_UUID_ALREADY_LINKED',
+    },
+  );
+}
+
 export function selfPurchase(): never {
   const message = '自分が出品した商品は購入できません。';
   throw new HttpError(422, message, {
