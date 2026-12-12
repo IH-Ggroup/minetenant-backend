@@ -51,6 +51,12 @@ export function purchaseResultNotFound(): never {
   throw new HttpError(404, '購入結果が見つかりません。');
 }
 
+export function minecraftLinkCodeNotFound(): never {
+  throw new HttpError(404, 'Minecraft連携コードが見つかりません。', {
+    code: 'MINECRAFT_LINK_CODE_NOT_FOUND',
+  });
+}
+
 export function selfPurchase(): never {
   const message = '自分が出品した商品は購入できません。';
   throw new HttpError(422, message, {
