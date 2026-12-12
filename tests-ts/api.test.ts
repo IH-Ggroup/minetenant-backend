@@ -289,6 +289,124 @@ describe('Hono API on MySQL', () => {
     ).toEqual({ data: [] });
   });
 
+  it('returns a scoped, minimal Minecraft product summary for a store', async () => {
+    const result = await body(
+      await guest.request('/api/v1/minecraft/stores/store-mine/products'),
+    );
+    expect(result.data).toEqual([
+      {
+        id: 'product-hoodie',
+        storeId: 'store-mine',
+        name: 'コバルトブルーのパーカー',
+        price: 6800,
+        status: 'available',
+      },
+      {
+        id: 'product-stool',
+        storeId: 'store-mine',
+        name: '森の木製スツール',
+        price: 4200,
+        status: 'sold',
+      },
+      {
+        id: 'product-notebook',
+        storeId: 'store-mine',
+        name: 'エンチャント風ノート',
+        price: 1800,
+        status: 'sold',
+      },
+    ]);
+    for (const product of result.data) {
+      expect(Object.keys(product).sort()).toEqual(
+        ['id', 'storeId', 'name', 'price', 'status'].sort(),
+      );
+    }
+
+    const otherStore = await body(
+      await guest.request('/api/v1/minecraft/stores/store-yamada/products'),
+    );
+    expect(otherStore.data).toHaveLength(3);
+    expect(
+      otherStore.data.every(
+        (product: { storeId: string }) => product.storeId === 'store-yamada',
+      ),
+    ).toBe(true);
+
+    await test.db.execute(
+      'UPDATE products SET deleted_at = CURRENT_TIMESTAMP(6) WHERE product_id = ?',
+      ['product-lamp'],
+    );
+    const withoutDeletedProduct = await body(
+      await guest.request('/api/v1/minecraft/stores/store-yamada/products'),
+    );
+    expect(withoutDeletedProduct.data.map((p: { id: string }) => p.id)).toEqual(
+      ['product-pendant', 'product-toolbag'],
+    );
+  });
+
+  it('returns an empty list for an existing empty store and 404 for unknown stores', async () => {
+    await test.db.execute('DELETE FROM products WHERE store_id = ?', [
+      'store-yamada',
+    ]);
+    expect(
+      await body(
+        await guest.request('/api/v1/minecraft/stores/store-yamada/products'),
+      ),
+    ).toEqual({ data: [] });
+    expect(
+      await body(
+        await guest.request('/api/v1/minecraft/stores/store-missing/products'),
+        404,
+      ),
+    ).toEqual({
+      message: '店舗が見つかりません。',
+      code: 'MINECRAFT_STORE_NOT_FOUND',
+    });
+  });
+
+  it('limits Minecraft store products to 256 with stable product ID ordering for equal timestamps', async () => {
+    const ids = Array.from(
+      { length: 254 },
+      (_, index) => `boundary-${String(index).padStart(3, '0')}`,
+    );
+    await test.db.execute(
+      `INSERT INTO products
+        (product_id, store_id, user_id, name, description, price, stock,
+         status, category, theme, emoji, created_at, updated_at)
+       VALUES ${ids
+         .map(
+           () =>
+             "(?, 'store-mine', 'user-seller', ?, '', 1000, 1, 'available', 'hobby', 'forest', '📦', '2026-11-01 00:00:00', '2026-11-01 00:00:00')",
+         )
+         .join(', ')}`,
+      ids.flatMap((id) => [id, id]),
+    );
+
+    const result = await body(
+      await guest.request('/api/v1/minecraft/stores/store-mine/products'),
+    );
+    expect(result.data).toHaveLength(256);
+    expect(
+      result.data.slice(0, 254).map((product: { id: string }) => product.id),
+    ).toEqual(ids);
+    expect(
+      result.data.slice(254).map((product: { id: string }) => product.id),
+    ).toEqual(['product-hoodie', 'product-stool']);
+  });
+
+  it('requires Fabric authentication before querying Minecraft store products', async () => {
+    await expectStatus(
+      await test.app.request('/api/v1/minecraft/stores/store-mine/products'),
+      401,
+    );
+    await expectStatus(
+      await createClient(test.app, 'w'.repeat(64)).request(
+        '/api/v1/minecraft/stores/store-mine/products',
+      ),
+      401,
+    );
+  });
+
   it('combines trimmed name/description keyword search with store filtering', async () => {
     const checks = [
       [{ keyword: '  スツール  ' }, ['product-stool']],
