@@ -482,38 +482,62 @@ export interface BuildJobOverview {
 type BuildJobOverviewRow = {
   store_points: StoreRow['points'];
   has_listing_history: number;
+  completed_level_1: number;
+  completed_level_2: number;
+  has_outstanding_job: number;
 } & (BuildJobViewRow | { build_job_id: null });
 
 export async function getBuildJobOverview(
   db: Database,
   userId: string,
 ): Promise<BuildJobOverview> {
-  // A single statement keeps Store, listing history, and job state on one snapshot.
+  // Keep this to one statement so Store, listing history, and job state share
+  // one snapshot. Aggregate completed levels separately from the latest job
+  // row so job history is not transferred and materialized in application code.
   const rows = await db.query<BuildJobOverviewRow>(
     `SELECT s.points AS store_points,
             EXISTS(SELECT 1 FROM products AS p
                     WHERE p.store_id = s.store_id) AS has_listing_history,
+            COALESCE(summary.completed_level_1, 0) AS completed_level_1,
+            COALESCE(summary.completed_level_2, 0) AS completed_level_2,
+            COALESCE(summary.has_outstanding_job, 0) AS has_outstanding_job,
             j.build_job_id, j.job_kind, j.target_level, j.template_id,
             j.status, j.failure_code, j.created_at, j.updated_at
        FROM stores AS s
-       LEFT JOIN minecraft_build_jobs AS j ON j.store_id = s.store_id
+       LEFT JOIN (
+         SELECT job.store_id,
+                MAX(job.status = 'completed' AND job.target_level = 1)
+                  AS completed_level_1,
+                MAX(job.status = 'completed' AND job.target_level = 2)
+                  AS completed_level_2,
+                MAX(job.status <> 'completed') AS has_outstanding_job
+           FROM minecraft_build_jobs AS job
+          WHERE job.store_id = (
+            SELECT owner_store.store_id FROM stores AS owner_store
+             WHERE owner_store.user_id = ?
+          )
+          GROUP BY job.store_id
+       ) AS summary ON summary.store_id = s.store_id
+       LEFT JOIN minecraft_build_jobs AS j
+         ON j.build_job_id = (
+           SELECT latest.build_job_id
+             FROM minecraft_build_jobs AS latest
+            WHERE latest.store_id = s.store_id
+            ORDER BY latest.created_at DESC, latest.build_job_id DESC
+            LIMIT 1
+         )
       WHERE s.user_id = ?
-      ORDER BY j.created_at DESC, j.build_job_id DESC`,
-    [userId],
+      LIMIT 1`,
+    [userId, userId],
   );
   const store = rows[0];
   if (!store) userStoreNotReady();
 
-  const jobs = rows.filter(
-    (row): row is BuildJobOverviewRow & BuildJobViewRow =>
-      row.build_job_id !== null,
-  );
   const storeLevel = levelForPoints(Number(store.store_points));
-  const builtLevel = builtLevelFromCompletedTargets(
-    jobs
-      .filter((job) => job.status === 'completed')
-      .map((job) => Number(job.target_level)),
-  );
+  const builtLevel = builtLevelFromCompletedTargets([
+    ...(store.completed_level_1 === 1 ? [1] : []),
+    ...(store.completed_level_2 === 1 ? [2] : []),
+  ]);
   const targetLevel = builtLevel + 1;
   const nextBuildableLevel =
     targetLevel <= storeLevel &&
@@ -521,13 +545,13 @@ export async function getBuildJobOverview(
     (targetLevel !== 1 || store.has_listing_history === 1)
       ? targetLevel
       : null;
-  const hasOutstandingJob = jobs.some((job) => job.status !== 'completed');
+  const hasOutstandingJob = store.has_outstanding_job === 1;
 
   return {
     storeLevel,
     builtLevel,
     nextBuildableLevel,
     canRequestBuild: nextBuildableLevel !== null && !hasOutstandingJob,
-    job: jobs[0] ? serializeBuildJobView(jobs[0]) : null,
+    job: store.build_job_id !== null ? serializeBuildJobView(store) : null,
   };
 }
