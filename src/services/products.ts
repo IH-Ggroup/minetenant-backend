@@ -154,10 +154,10 @@ export async function createProduct(
     const productId = randomUUID();
     await tx.execute(
       `INSERT INTO products
-        (product_id, store_id, user_id, name, description, price, stock,
+        (product_id, store_id, user_id, name, description, price,
          status, category, theme, emoji, listing_request_id,
          listing_request_fingerprint, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 'available', ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?)`,
       [
         productId,
         store.store_id,

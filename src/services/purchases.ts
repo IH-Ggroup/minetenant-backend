@@ -131,6 +131,19 @@ export async function findPurchaseResult(
   return transaction;
 }
 
+export async function findMinecraftPurchaseResult(
+  db: SqlExecutor,
+  requestId: string,
+  buyerId: string,
+): Promise<TransactionRow | undefined> {
+  const [transaction] = await db.query<TransactionRow>(
+    `SELECT * FROM purchase_transactions
+      WHERE request_id = ? AND buyer_user_id = ? AND source = 'minecraft'`,
+    [requestId, buyerId],
+  );
+  return transaction;
+}
+
 export async function purchase(
   db: Database,
   input: PurchaseInput,
@@ -165,7 +178,7 @@ export async function purchase(
 
       await tx.execute(
         `UPDATE products
-          SET status = 'sold', stock = 0, updated_at = UTC_TIMESTAMP()
+          SET status = 'sold', updated_at = UTC_TIMESTAMP()
           WHERE product_id = ?`,
         [product.product_id],
       );
@@ -202,7 +215,7 @@ export async function purchase(
     });
   } catch (error) {
     // Distinct products can race on the global request_id unique index. The
-    // losing transaction has rolled back its stock/growth updates at this point.
+    // losing transaction has rolled back its status/growth updates at this point.
     const sqlError = error as { errno?: number; message?: string };
     if (
       sqlError.errno !== 1062 ||

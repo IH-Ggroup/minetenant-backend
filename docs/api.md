@@ -90,7 +90,7 @@ B-CONTRACT-01以後に作る出品・購入の`requestId`はcase-sensitiveな
 | 409    | `REQUEST_ID_CONFLICT`     | 同じ出品・購入`requestId`を異なる内容へ再利用      |
 | 409    | `LISTING_REQUEST_RETIRED` | soft delete済み商品の出品`requestId`を同内容で再送 |
 | 409    | `USER_STORE_NOT_READY`    | 出品・購入に必要な所有店舗が存在しない             |
-| 409    | `OUT_OF_STOCK`            | `status='sold'`（legacyの`stock=0`を含む）         |
+| 409    | `OUT_OF_STOCK`            | `status='sold'`                                    |
 | 422    | `SELF_PURCHASE`           | 出品者本人が自分の商品を購入                       |
 
 入力不正は現行どおり422の`{ "message", "errors" }`です。商品詳細GETで存在しない商品を指定した
@@ -775,8 +775,8 @@ type Product = {
 
 このProduct DTOは`serializeProduct`を共有する商品一覧・詳細・出品だけでなく、
 `Dashboard.products`と現行`GET /minecraft/catalog`にも適用します。endpointごとに`stock`付きの別DTOは
-作りません。Dashboardの内部集計は物理`stock`を削除する前に新規Issue
-[B-DASHBOARD-PRODUCT-01 (#92)](https://github.com/IH-Ggroup/minetenant-backend/issues/92)で移行します。
+作りません。Dashboardの販売可能数も`status`から数え、物理`stock`には依存しません。互換のため
+`stats.totalStock`は公開fieldとして維持し、販売可能な商品数を返します。
 Minecraft APIの認証は「Fabric Dedicated Server認証」を正本とし、商品閲覧・購入の最終pathは
 [Minecraft商品閲覧・購入](#minecraft商品閲覧購入)を正本とします。
 

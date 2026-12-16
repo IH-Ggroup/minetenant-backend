@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PRODUCT_STATUS_AUDIT_TABLE_CONTRACTS } from '../src/db/product-status-audit-contract.js';
-import { PRODUCT_STATUS_TRIGGER_CONTRACTS } from '../src/db/product-status-trigger-contract.js';
+import { PRODUCT_FINAL_TRIGGER_CONTRACTS } from '../src/db/product-status-trigger-contract.js';
 import {
   DatabaseReadinessError,
   assertDatabaseServerSupported,
@@ -122,7 +122,7 @@ const indexes = [
     })),
   ),
 ];
-const triggers = PRODUCT_STATUS_TRIGGER_CONTRACTS.map((trigger) => ({
+const triggers = PRODUCT_FINAL_TRIGGER_CONTRACTS.map((trigger) => ({
   triggerName: trigger.name,
   eventObjectTable: trigger.table,
   eventManipulation: trigger.event,
@@ -555,7 +555,7 @@ describe('database readiness', () => {
     },
   );
 
-  it('reports missing and modified product compatibility triggers', () => {
+  it('reports a missing and modified product tombstone trigger', () => {
     const readiness = evaluateDatabaseMetadata(
       'minetenant',
       {
@@ -567,15 +567,16 @@ describe('database readiness', () => {
       indexes,
       undefined,
       [
-        { ...triggers[0]!, actionStatement: 'BEGIN SET NEW.stock = 0; END' },
-        triggers[1]!,
+        {
+          ...triggers[0]!,
+          actionStatement: 'BEGIN SET OLD.name = OLD.name; END',
+        },
       ],
       auditTableMetadata,
       [],
     );
 
     expect(readiness.invalidTriggers).toEqual([
-      'products_status_compatibility_before_insert',
       'products_listing_tombstone_before_delete',
     ]);
     expect(readinessProblems(readiness).join('\n')).toContain(
@@ -586,7 +587,7 @@ describe('database readiness', () => {
     );
   });
 
-  it('preserves quoted literal case and spaces when comparing trigger definitions', () => {
+  it('detects changes to the product tombstone trigger definition', () => {
     const readiness = evaluateDatabaseMetadata(
       'minetenant',
       {
@@ -601,26 +602,17 @@ describe('database readiness', () => {
         {
           ...triggers[0]!,
           actionStatement: triggers[0]!.actionStatement.replace(
-            "'available'",
-            "'AVAILABLE'",
+            'IS NOT NULL',
+            'IS NULL',
           ),
         },
-        {
-          ...triggers[1]!,
-          actionStatement: triggers[1]!.actionStatement.replace(
-            "'available'",
-            "'avail able'",
-          ),
-        },
-        triggers[2]!,
       ],
       auditTableMetadata,
       [],
     );
 
     expect(readiness.invalidTriggers).toEqual([
-      'products_status_compatibility_before_insert',
-      'products_status_compatibility_before_update',
+      'products_listing_tombstone_before_delete',
     ]);
   });
 

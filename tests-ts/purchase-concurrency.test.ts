@@ -9,12 +9,22 @@ import {
 
 describe('atomic MySQL purchases and deletion races', () => {
   let test: TestApp;
+  const playerUuids: Record<string, string> = {
+    'user-buyer': '22222222-2222-4222-8222-222222222222',
+    'user-seller': '11111111-1111-4111-8111-111111111111',
+    'user-without-store': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  };
 
   beforeAll(async () => {
     test = await createTestApp({ salePoints: 777 });
   });
   beforeEach(async () => {
     await test.reset();
+    await test.db.execute(
+      `INSERT INTO minecraft_links (user_id, minecraft_uuid)
+       VALUES ('user-buyer', ?), ('user-seller', ?)`,
+      [playerUuids['user-buyer'], playerUuids['user-seller']],
+    );
   });
   afterAll(async () => {
     await test?.close();
@@ -27,14 +37,15 @@ describe('atomic MySQL purchases and deletion races', () => {
         Authorization: `Bearer ${TEST_FABRIC_SERVER_TOKEN}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'X-MineTenant-Player-UUID': playerUuids[buyerId]!,
       },
-      body: JSON.stringify({ productId, buyerId, requestId }),
+      body: JSON.stringify({ productId, requestId }),
     });
   }
 
   async function productState(productId: string) {
-    const rows = await test.db.query<{ stock: number; status: string }>(
-      'SELECT stock, status FROM products WHERE product_id = ?',
+    const rows = await test.db.query<{ status: string }>(
+      'SELECT status FROM products WHERE product_id = ?',
       [productId],
     );
     return rows[0];
@@ -47,9 +58,9 @@ describe('atomic MySQL purchases and deletion races', () => {
   ) {
     await test.db.execute(
       `INSERT INTO products
-        (product_id, store_id, user_id, name, description, price, stock,
+        (product_id, store_id, user_id, name, description, price, status,
          category, theme, emoji, created_at, updated_at)
-       VALUES (?, ?, ?, ?, '', 1000, 1, 'hobby', 'forest', '📦',
+       VALUES (?, ?, ?, ?, '', 1000, 'available', 'hobby', 'forest', '📦',
                UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
       [productId, storeId, sellerId, productId],
     );
@@ -142,7 +153,6 @@ describe('atomic MySQL purchases and deletion races', () => {
       expect((await response.json()).code).toBe('OUT_OF_STOCK');
     }
     expect(await productState('product-toolbag')).toEqual({
-      stock: 0,
       status: 'sold',
     });
     expect(await points('store-yamada')).toBe(140);
@@ -165,7 +175,6 @@ describe('atomic MySQL purchases and deletion races', () => {
     expect(new Set(payloads.map((payload) => payload.data.id)).size).toBe(1);
     expect(await transactions('concurrent-retry')).toHaveLength(1);
     expect(await productState('product-toolbag')).toEqual({
-      stock: 0,
       status: 'sold',
     });
     expect(await points('store-yamada')).toBe(140);
@@ -191,11 +200,11 @@ describe('atomic MySQL purchases and deletion races', () => {
       productState('product-hoodie'),
       productState('conflict-second'),
     ]);
-    expect(states.reduce((total, state) => total + state!.stock, 0)).toBe(1);
+    expect(states.filter((state) => state?.status === 'sold')).toHaveLength(1);
     expect(await points('store-mine')).toBe(520);
     expect(await points('store-yamada')).toBe(90);
     const winner = history[0]!.product_id;
-    expect(await productState(winner)).toEqual({ stock: 0, status: 'sold' });
+    expect(await productState(winner)).toEqual({ status: 'sold' });
   });
 
   it('serializes growth for different products belonging to the same store without lost points', async () => {
@@ -207,11 +216,9 @@ describe('atomic MySQL purchases and deletion races', () => {
     ]);
     for (const response of responses) await expectStatus(response, 201);
     expect(await productState('parallel-first')).toEqual({
-      stock: 0,
       status: 'sold',
     });
     expect(await productState('parallel-second')).toEqual({
-      stock: 0,
       status: 'sold',
     });
     expect(await points('store-mine')).toBe(620);
@@ -243,6 +250,10 @@ describe('atomic MySQL purchases and deletion races', () => {
              '店舗なし購入者', password_hash, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)
         FROM users
        WHERE user_id = 'user-buyer'`);
+    await test.db.execute(
+      'INSERT INTO minecraft_links (user_id, minecraft_uuid) VALUES (?, ?)',
+      ['user-without-store', playerUuids['user-without-store']],
+    );
 
     const response = await purchase(
       'product-hoodie',
@@ -256,7 +267,6 @@ describe('atomic MySQL purchases and deletion races', () => {
       code: 'USER_STORE_NOT_READY',
     });
     expect(await productState('product-hoodie')).toEqual({
-      stock: 1,
       status: 'available',
     });
     expect(await transactions('buyer-store-missing')).toHaveLength(0);
@@ -282,7 +292,6 @@ describe('atomic MySQL purchases and deletion races', () => {
       );
       expect(failed.status).toBe(500);
       expect(await productState('product-hoodie')).toEqual({
-        stock: 1,
         status: 'available',
       });
       expect(await points('store-mine')).toBe(420);
@@ -297,7 +306,6 @@ describe('atomic MySQL purchases and deletion races', () => {
       201,
     );
     expect(await productState('product-hoodie')).toEqual({
-      stock: 0,
       status: 'sold',
     });
     expect(await points('store-mine')).toBe(520);
@@ -319,7 +327,6 @@ describe('atomic MySQL purchases and deletion races', () => {
           .status,
       ).toBe(500);
       expect(await productState('product-hoodie')).toEqual({
-        stock: 1,
         status: 'available',
       });
       expect(await points('store-mine')).toBe(420);
@@ -344,9 +351,9 @@ describe('atomic MySQL purchases and deletion races', () => {
     await expectStatus(response, 404);
     expect(await response.json()).toEqual({
       message: '商品が見つかりません。',
+      code: 'PRODUCT_NOT_FOUND',
     });
     expect(await productState('product-hoodie')).toEqual({
-      stock: 1,
       status: 'available',
     });
     expect(await transactions('deleted-product')).toHaveLength(0);
@@ -375,7 +382,6 @@ describe('atomic MySQL purchases and deletion races', () => {
       await held.release();
     }
     expect(await productState('product-hoodie')).toEqual({
-      stock: 0,
       status: 'sold',
     });
     expect(await transactions('purchase-first-race')).toHaveLength(1);
@@ -405,7 +411,6 @@ describe('atomic MySQL purchases and deletion races', () => {
       await held.release();
     }
     expect(await productState('product-hoodie')).toEqual({
-      stock: 1,
       status: 'available',
     });
     const [product] = await test.db.query<{

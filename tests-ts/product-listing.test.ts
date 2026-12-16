@@ -102,7 +102,6 @@ describe('idempotent single-item listings', () => {
       store_id: 'store-mine',
       user_id: 'user-seller',
       status: 'available',
-      stock: 1,
       listing_request_fingerprint:
         'adcbef587d9dea01e55944817c427fe41328abc42edaa097ef3a8b7ceddfa4ce',
     });
@@ -246,23 +245,23 @@ describe('idempotent single-item listings', () => {
 
   it('uses JST day boundaries and excludes legacy listings', async () => {
     await test.db.execute(`INSERT INTO products
-      (product_id, store_id, user_id, name, description, price, stock,
+      (product_id, store_id, user_id, name, description, price,
        status, category, theme, emoji, listing_request_id,
        listing_request_fingerprint, created_at, updated_at)
       VALUES
-      ('previous-jst-listing', 'store-mine', 'user-seller', '前日', '', 1, 1,
+      ('previous-jst-listing', 'store-mine', 'user-seller', '前日', '', 1,
        'available', 'hobby', 'forest', '🌲', 'previous-jst-request',
        REPEAT('a', 64),
        TIMESTAMP(DATE(UTC_TIMESTAMP(6) + INTERVAL 9 HOUR))
          - INTERVAL 9 HOUR - INTERVAL 1 SECOND,
        UTC_TIMESTAMP(6)),
-      ('today-jst-listing', 'store-mine', 'user-seller', '当日', '', 1, 1,
+      ('today-jst-listing', 'store-mine', 'user-seller', '当日', '', 1,
        'available', 'hobby', 'forest', '🌲', 'today-jst-request',
        REPEAT('b', 64),
        TIMESTAMP(DATE(UTC_TIMESTAMP(6) + INTERVAL 9 HOUR))
          - INTERVAL 9 HOUR,
        UTC_TIMESTAMP(6)),
-      ('legacy-today-listing', 'store-mine', 'user-seller', '旧出品', '', 1, 1,
+      ('legacy-today-listing', 'store-mine', 'user-seller', '旧出品', '', 1,
        'available', 'hobby', 'forest', '🌲', NULL, NULL,
        UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`);
 

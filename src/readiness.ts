@@ -5,7 +5,7 @@ import {
   type ProductStatusAuditTableContract,
 } from './db/product-status-audit-contract.js';
 import {
-  PRODUCT_STATUS_TRIGGER_CONTRACTS,
+  PRODUCT_FINAL_TRIGGER_CONTRACTS,
   normalizeTriggerStatement,
   type TriggerContract,
 } from './db/product-status-trigger-contract.js';
@@ -118,7 +118,6 @@ export const CURRENT_SCHEMA_REQUIREMENTS = {
       'name',
       'description',
       'price',
-      'stock',
       'status',
       'category',
       'theme',
@@ -161,7 +160,7 @@ export const CURRENT_SCHEMA_REQUIREMENTS = {
       columns: primaryKey,
     })),
   ],
-  triggers: PRODUCT_STATUS_TRIGGER_CONTRACTS,
+  triggers: PRODUCT_FINAL_TRIGGER_CONTRACTS,
   exactTables: PRODUCT_STATUS_AUDIT_TABLE_CONTRACTS,
 } as const satisfies SchemaRequirements;
 
