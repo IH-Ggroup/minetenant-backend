@@ -184,11 +184,14 @@ describe('Minecraft link code issue API', () => {
       }),
       405,
     );
+    await expectStatus(
+      await app.request(
+        'http://localhost/api/v1/minecraft-links/codes/9dc797a3-c48d-4a87-bf5a-b0be676dc723',
+        { headers: { 'X-MineTenant-Origin-Token': originToken } },
+      ),
+      401,
+    );
     for (const [path, method] of [
-      [
-        '/api/v1/minecraft-links/codes/9dc797a3-c48d-4a87-bf5a-b0be676dc723',
-        'GET',
-      ],
       ['/api/v1/minecraft/links/consume', 'POST'],
       ['/api/v1/unknown', 'GET'],
     ] as const) {
@@ -197,6 +200,121 @@ describe('Minecraft link code issue API', () => {
         headers: { 'X-MineTenant-Origin-Token': originToken },
       });
       await expectStatus(rejected, 404);
+    }
+  });
+
+  it('returns pending, linked and expired from the saved code state', async () => {
+    const issue = await seller.request('/api/v1/minecraft-links/codes', {
+      method: 'POST',
+    });
+    await expectStatus(issue, 201);
+    const { codeId } = (await issue.json()).data as { codeId: string };
+    const path = `/api/v1/minecraft-links/codes/${codeId}`;
+
+    const pending = await seller.request(path);
+    await expectStatus(pending, 200);
+    expect((await pending.json()).data).toMatchObject({
+      codeId,
+      status: 'pending',
+      expiresAt: expect.any(String),
+    });
+
+    await test.db.execute(
+      'UPDATE minecraft_link_codes SET consumed_at = UTC_TIMESTAMP(6) WHERE code_id = ?',
+      [codeId],
+    );
+    const linked = await seller.request(path);
+    await expectStatus(linked, 200);
+    expect((await linked.json()).data.status).toBe('linked');
+  });
+
+  it('returns expired without mutating the code and does not reveal another user code', async () => {
+    const issue = await seller.request('/api/v1/minecraft-links/codes', {
+      method: 'POST',
+    });
+    await expectStatus(issue, 201);
+    const { codeId } = (await issue.json()).data as { codeId: string };
+    await test.db.execute(
+      'UPDATE minecraft_link_codes SET expires_at = UTC_TIMESTAMP(6) WHERE code_id = ?',
+      [codeId],
+    );
+    const path = `/api/v1/minecraft-links/codes/${codeId}`;
+    const before = await test.db.query(
+      `SELECT code_id, expires_at, consumed_at, created_at
+         FROM minecraft_link_codes WHERE code_id = ?`,
+      [codeId],
+    );
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const expired = await seller.request(path);
+      await expectStatus(expired, 200);
+      expect((await expired.json()).data.status).toBe('expired');
+    }
+
+    const after = await test.db.query(
+      `SELECT code_id, expires_at, consumed_at, created_at
+         FROM minecraft_link_codes WHERE code_id = ?`,
+      [codeId],
+    );
+    expect(after).toEqual(before);
+
+    const other = createClient(test.app);
+    await expectStatus(await other.login(), 200);
+    const unauthorized = await other.request(path);
+    const missing = await seller.request(
+      '/api/v1/minecraft-links/codes/9dc797a3-c48d-4a87-bf5a-b0be676dc723',
+    );
+    const invalid = await seller.request(
+      '/api/v1/minecraft-links/codes/not-a-uuid',
+    );
+    for (const response of [unauthorized, missing, invalid]) {
+      await expectStatus(response, 404);
+      expect(await response.json()).toEqual({
+        message: 'Minecraft連携コードが見つかりません。',
+        code: 'MINECRAFT_LINK_CODE_NOT_FOUND',
+      });
+    }
+  });
+
+  it('allows only UUID v4 status paths through public tunnel mode', async () => {
+    const app = createApp({
+      db: test.db,
+      config: {
+        ...test.config,
+        publicTunnel: true,
+        originToken,
+        debug: false,
+      },
+    });
+    const client = createClient({
+      request(input, init, bindings) {
+        const headers = new Headers(init?.headers);
+        headers.set('X-MineTenant-Origin-Token', originToken);
+        return app.request(input, { ...init, headers }, bindings);
+      },
+    });
+    await expectStatus(await client.login('seller'), 200);
+    const issue = await client.request('/api/v1/minecraft-links/codes', {
+      method: 'POST',
+    });
+    await expectStatus(issue, 201);
+    const { codeId } = (await issue.json()).data as { codeId: string };
+    await expectStatus(
+      await client.request(`/api/v1/minecraft-links/codes/${codeId}`),
+      200,
+    );
+
+    for (const path of [
+      '/api/v1/minecraft-links/codes/not-a-uuid',
+      '/api/v1/minecraft/links/consume',
+      '/api/v1/unknown',
+    ]) {
+      await expectStatus(
+        await app.request(`http://localhost${path}`, {
+          headers: { 'X-MineTenant-Origin-Token': originToken },
+        }),
+        404,
+      );
     }
   });
 });
