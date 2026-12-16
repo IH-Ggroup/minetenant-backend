@@ -3,6 +3,7 @@ import type { Database } from '../db.js';
 import {
   HttpError,
   minecraftAccountNotLinked,
+  minecraftPurchaseResultNotFound,
   minecraftPurchaseProductNotFound,
   minecraftStoreNotFound,
   purchaseResultNotFound,
@@ -20,6 +21,7 @@ import {
 } from '../services/public-products.js';
 import {
   findPurchaseResult,
+  findMinecraftPurchaseResult,
   purchase,
   replayPurchase,
 } from '../services/purchases.js';
@@ -219,6 +221,34 @@ export function createPurchaseRoutes(
       { data: serializeMinecraftPurchase(result.transaction) },
       result.created ? 201 : 200,
     );
+  });
+
+  routes.get('/minecraft/purchases/requests/:requestId', async (c) => {
+    const validator = new Validator({});
+    const minecraftUuid = c.req.header('X-MineTenant-Player-UUID');
+    if (!minecraftUuid || !minecraftUuidPattern.test(minecraftUuid))
+      validator.add(
+        'minecraftUuid',
+        'Minecraft UUIDの形式が正しくありません。',
+      );
+    validator.throwIfInvalid();
+
+    const requestId = c.req.param('requestId');
+    if (requestId.length < 1 || requestId.length > 255)
+      minecraftPurchaseResultNotFound();
+    const [buyer] = await db.query<{ user_id: string }>(
+      'SELECT user_id FROM minecraft_links WHERE minecraft_uuid = ? LIMIT 1',
+      [minecraftUuid],
+    );
+    if (!buyer) minecraftAccountNotLinked();
+
+    const transaction = await findMinecraftPurchaseResult(
+      db,
+      requestId,
+      buyer.user_id,
+    );
+    if (!transaction) minecraftPurchaseResultNotFound();
+    return c.json({ data: serializeMinecraftPurchase(transaction) });
   });
 
   return routes;
