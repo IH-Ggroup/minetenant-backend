@@ -13,6 +13,7 @@ const CODE_PATTERN = new RegExp(
   `^(?:[${CODE_ALPHABET}]{12}|[${CODE_ALPHABET}]{4}(?:-[${CODE_ALPHABET}]{4}){2})$`,
 );
 const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const DEADLOCK_ATTEMPTS = 2;
 
 interface CodeIdentityRow {
   code_id: string;
@@ -123,24 +124,30 @@ export async function consumeMinecraftLinkCode(
   );
   if (!identity) minecraftLinkCodeNotFound();
 
-  try {
-    await db.transaction((tx) =>
-      consumeInTransaction(tx, identity, digest, input.minecraftUuid),
-    );
-  } catch (error) {
-    const errorCode = mysqlErrorCode(error);
-    if (errorCode === 'ER_DUP_ENTRY' || errorCode === 'ER_LOCK_DEADLOCK') {
-      const [accountLink] = await db.query<LinkedUserRow>(
-        'SELECT user_id FROM minecraft_links WHERE user_id = ? LIMIT 1',
-        [identity.user_id],
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await db.transaction((tx) =>
+        consumeInTransaction(tx, identity, digest, input.minecraftUuid),
       );
-      if (accountLink) minecraftAccountAlreadyLinked();
-      const [linkedUser] = await db.query<LinkedUserRow>(
-        'SELECT user_id FROM minecraft_links WHERE minecraft_uuid = ? LIMIT 1',
-        [input.minecraftUuid],
-      );
-      if (linkedUser) minecraftUuidAlreadyLinked();
+      return;
+    } catch (error) {
+      const errorCode = mysqlErrorCode(error);
+      if (errorCode === 'ER_DUP_ENTRY' || errorCode === 'ER_LOCK_DEADLOCK') {
+        const [accountLink] = await db.query<LinkedUserRow>(
+          'SELECT user_id FROM minecraft_links WHERE user_id = ? LIMIT 1',
+          [identity.user_id],
+        );
+        if (accountLink) minecraftAccountAlreadyLinked();
+        const [linkedUser] = await db.query<LinkedUserRow>(
+          'SELECT user_id FROM minecraft_links WHERE minecraft_uuid = ? LIMIT 1',
+          [input.minecraftUuid],
+        );
+        if (linkedUser) minecraftUuidAlreadyLinked();
+      }
+      if (errorCode === 'ER_LOCK_DEADLOCK' && attempt < DEADLOCK_ATTEMPTS) {
+        continue;
+      }
+      throw error;
     }
-    throw error;
   }
 }

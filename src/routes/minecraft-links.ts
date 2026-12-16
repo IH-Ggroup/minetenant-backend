@@ -7,6 +7,7 @@ import {
 } from '../services/minecraft-link-consume.js';
 import type { Database } from '../db.js';
 import { issueMinecraftLinkCode } from '../services/minecraft-links.js';
+import { getMinecraftLinkCodeStatus } from '../services/minecraft-link-status.js';
 import type { AppEnv } from '../types.js';
 
 export function createMinecraftLinkRoutes(
@@ -33,6 +34,14 @@ export function createMinecraftLinkRoutes(
       },
       201,
     );
+  });
+
+  routes.get('/minecraft-links/codes/:codeId', requireAuth, async (c) => {
+    const data = await getMinecraftLinkCodeStatus(db, {
+      codeId: c.req.param('codeId'),
+      userId: c.get('user')!.user_id,
+    });
+    return c.json({ data });
   });
 
   routes.post('/minecraft/links/consume', async (c) => {
