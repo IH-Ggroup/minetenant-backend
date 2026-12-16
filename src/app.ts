@@ -17,6 +17,7 @@ import { createAuthRoutes } from './routes/auth.js';
 import { createCatalogRoutes } from './routes/catalog.js';
 import { createPurchaseRoutes } from './routes/purchases.js';
 import { createBuildJobRoutes } from './routes/build-jobs.js';
+import { createMinecraftLinkRoutes } from './routes/minecraft-links.js';
 import type { AppEnv } from './types.js';
 
 export function createApp({
@@ -75,7 +76,7 @@ export function createApp({
       }
       const path = c.req.path;
       if (
-        !/^\/api\/v1\/(?:auth\/(?:csrf-cookie|register|login|me|logout)|products(?:\/.*)?|stores\/.+|purchases(?:\/requests\/[^/]+)?|transactions(?:\/.*)?|build-jobs(?:\/latest|\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/retry)?)$/.test(
+        !/^\/api\/v1\/(?:auth\/(?:csrf-cookie|register|login|me|logout)|products(?:\/.*)?|stores\/.+|purchases(?:\/requests\/[^/]+)?|transactions(?:\/.*)?|build-jobs(?:\/latest|\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/retry)?|minecraft-links\/codes)$/.test(
           path,
         )
       ) {
@@ -141,5 +142,6 @@ export function createApp({
   app.route('/api/v1', createCatalogRoutes(db, config, requireAuth));
   app.route('/api/v1', createPurchaseRoutes(db, requireAuth));
   app.route('/api/v1', createBuildJobRoutes(db, requireAuth));
+  app.route('/api/v1', createMinecraftLinkRoutes(db, requireAuth));
   return app;
 }
