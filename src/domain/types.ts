@@ -88,8 +88,6 @@ export interface ProductRow {
   name: string;
   description: string;
   price: number;
-  /** @deprecated Remove after all readers and writers migrate in #93. */
-  stock: number;
   status: ProductStatus;
   category: ProductCategory;
   theme: ProductTheme;

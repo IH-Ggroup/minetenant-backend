@@ -191,7 +191,7 @@ describe('checked database connections', () => {
     ).resolves.toEqual([{ value: 1 }]);
     await expect(
       database.execute(
-        'UPDATE products SET stock = stock WHERE product_id = ?',
+        'UPDATE products SET status = status WHERE product_id = ?',
         ['product-1'],
       ),
     ).resolves.toEqual({ affectedRows: 1 });
@@ -203,7 +203,7 @@ describe('checked database connections', () => {
       'connection:release',
       'session:set',
       'session:verify',
-      'business:UPDATE products SET stock = stock WHERE product_id = ?',
+      'business:UPDATE products SET status = status WHERE product_id = ?',
       'connection:release',
     ]);
     expect(pool.getConnection).toHaveBeenCalledTimes(2);
@@ -347,7 +347,7 @@ describe('checked database connections', () => {
 
       await expect(
         database.transaction((tx) =>
-          tx.execute('UPDATE products SET stock = stock - 1'),
+          tx.execute("UPDATE products SET status = 'sold'"),
         ),
       ).resolves.toEqual({ affectedRows: 1 });
 
@@ -356,7 +356,7 @@ describe('checked database connections', () => {
         'session:verify',
         'transaction:isolation',
         'transaction:begin',
-        'business:UPDATE products SET stock = stock - 1',
+        "business:UPDATE products SET status = 'sold'",
         'transaction:rollback',
         'connection:release',
       ]);
@@ -365,7 +365,7 @@ describe('checked database connections', () => {
         'session:verify',
         'transaction:isolation',
         'transaction:begin',
-        'business:UPDATE products SET stock = stock - 1',
+        "business:UPDATE products SET status = 'sold'",
         'transaction:commit',
         'connection:release',
       ]);
@@ -424,7 +424,7 @@ describe('checked database connections', () => {
 
       await expect(
         database.transaction((tx) =>
-          tx.execute('UPDATE products SET stock = stock'),
+          tx.execute('UPDATE products SET status = status'),
         ),
       ).rejects.toBe(failure);
 
@@ -442,7 +442,7 @@ describe('checked database connections', () => {
 
     await expect(
       database.transaction((tx) =>
-        tx.execute('UPDATE products SET stock = stock'),
+        tx.execute('UPDATE products SET status = status'),
       ),
     ).rejects.toMatchObject({
       code: 'MINETENANT_DB_TRANSACTION_COMMIT_FAILED',
@@ -455,7 +455,7 @@ describe('checked database connections', () => {
       'session:verify',
       'transaction:isolation',
       'transaction:begin',
-      'business:UPDATE products SET stock = stock',
+      'business:UPDATE products SET status = status',
       'transaction:commit',
       'transaction:rollback',
       'connection:destroy',

@@ -158,16 +158,16 @@ describe('Fabric build-job claim', () => {
     const [stored] = await test.db.query<{
       attempt_count: number;
       status: string;
-      lease_expires_at: Date | string;
+      lease_expires_at_is_future: number;
     }>(
-      'SELECT attempt_count, status, lease_expires_at FROM minecraft_build_jobs WHERE build_job_id = ?',
+      `SELECT attempt_count, status,
+              lease_expires_at > UTC_TIMESTAMP(6) AS lease_expires_at_is_future
+         FROM minecraft_build_jobs WHERE build_job_id = ?`,
       [jobId],
     );
     expect(stored?.attempt_count).toBe(3);
     expect(stored?.status).toBe('leased');
-    expect(new Date(stored!.lease_expires_at).getTime()).toBeGreaterThan(
-      Date.now(),
-    );
+    expect(stored?.lease_expires_at_is_future).toBe(1);
   });
 
   it('fails an expired fifth lease and claims the next eligible Store job', async () => {

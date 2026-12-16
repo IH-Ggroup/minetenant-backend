@@ -97,6 +97,11 @@ export const PRODUCT_STATUS_TRIGGER_CONTRACTS = [
   },
 ] as const satisfies readonly TriggerContract[];
 
+export const PRODUCT_FINAL_TRIGGER_CONTRACTS =
+  PRODUCT_STATUS_TRIGGER_CONTRACTS.filter(
+    ({ name }) => name === 'products_listing_tombstone_before_delete',
+  );
+
 /** MySQL adds quoting and character-set introducers to trigger metadata. */
 export function normalizeTriggerStatement(value: string): string {
   let normalized = '';
