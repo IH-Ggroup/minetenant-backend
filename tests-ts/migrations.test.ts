@@ -829,6 +829,54 @@ describe('versioned MySQL migrations', () => {
     expect(await applicationSnapshot(test.db)).toEqual(snapshot);
   });
 
+  it('can retry the stock cutover after a DDL statement fails partway through', async () => {
+    await dropAllTables(test.db);
+    await runMigrations(test.db, migrations.slice(0, -1));
+    await seedPreCutoverProductData(test.db);
+
+    let failDropColumn = true;
+    const failingDatabase = new Proxy(test.db, {
+      get(target, property) {
+        if (property !== 'withConnection') {
+          return Reflect.get(target, property, target);
+        }
+        return (callback: Parameters<Database['withConnection']>[0]) =>
+          target.withConnection((connection, lease) => {
+            const executor: MigrationExecutor = {
+              query: (sql, params) => connection.query(sql, params),
+              execute: async (sql, params) => {
+                if (
+                  failDropColumn &&
+                  sql.includes('ALTER TABLE products DROP COLUMN stock')
+                ) {
+                  failDropColumn = false;
+                  throw new Error('Simulated DROP COLUMN failure.');
+                }
+                return connection.execute(sql, params);
+              },
+              transaction: (fn) => connection.transaction(fn),
+            };
+            return callback(executor, lease);
+          });
+      },
+    });
+
+    await expect(migrate(failingDatabase)).rejects.toThrow(
+      'Simulated DROP COLUMN failure.',
+    );
+    expect(await columnNames(test.db, 'products')).toContain('stock');
+    expect(await appliedVersions(test.db)).toEqual(
+      migrations.slice(0, -1).map(({ version }) => version),
+    );
+
+    await migrate(test.db);
+
+    expect(await columnNames(test.db, 'products')).not.toContain('stock');
+    expect(await appliedVersions(test.db)).toEqual(
+      migrations.map(({ version }) => version),
+    );
+  });
+
   it.each([
     'mismatched stock and status',
     'null product status',

@@ -893,7 +893,7 @@ cutoverは次の停止手順を変えません。
 6. schema、migration履歴、Product / Transaction件数、代表的なreadをpost-verifyしてから全APIを再開する。
 
 途中のDDLまたはdeployが失敗した場合は、適用済みDDLをmigration履歴と実schemaで確認してfix-forwardし、
-手順5まで旧binary・新binaryのどちらも再開しません。
+手順6のpost-verifyが完了するまで、旧binary・新binaryのどちらも再開しません。
 
 同じmigrationを再実行した場合は、追加済みschemaと変換済みdataを検証して成功し、Productや
 Transactionを増減させません。途中失敗はtransactional DMLをrollbackし、適用済みDDLは履歴を確認した

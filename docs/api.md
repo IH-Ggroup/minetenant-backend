@@ -5,9 +5,11 @@
 camelCaseで返します。
 
 > **契約節の読み方**
-> 「移行前から確定契約への変更」と「一点物Product」から「Web購入」までの各節は、
-> B-CONTRACT-01 / 02で決めた最終契約です。移行前の挙動は2026-09-26時点の`develop`
-> (`46235a9`)を基準に記録しています。実装状況や段階移行中の例外は、各IssueとPRを確認してください。
+> 「現行から確定契約への変更」と「一点物Product」から「Web購入」までの各節は、
+> B-CONTRACT-01 / 02で確定した、B-PRODUCT / B-BUY / B-XP / B-BUILD Issueが実装する
+> 最終契約です。2026-09-26時点の`develop` (`46235a9`)はB-PRODUCT-01 #49を取込み済みで、
+> Product responseは`status`へ移行しました。一方、出品・購入writerは物理`stock`との互換期間中で、
+> 店舗pointsも販売店舗だけへ加算するため、後続Issue完了までは一部の動作が異なります。
 >
 > 「認証とCSRF」はB-CONTRACT-07で確定したusername認証の最終契約です。B-AUTH-01〜12、B-AUTH-SESSION #119、
 > B-DB-STRICT-MODE #120、B-AUTH-CONTRACT-CUTOVER #121、Frontend F-AUTH-01の段階移行中は、
@@ -24,17 +26,17 @@ camelCaseで返します。
 
 ## 現行から確定契約への変更
 
-| 対象           | 移行前の`develop`                                      | 確定契約                                                                |
-| -------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- |
-| Product        | `status: "available" \| "sold"`。物理`stock`は削除済み | 同じresponseを維持し、物理`stock`も削除                                 |
-| 一覧・詳細     | `status`を含み売り切れも公開。soft deleteは未接続      | `available` / `sold`を公開し、soft delete済みは除外                     |
-| 出品request    | `requestId` + 商品項目だけ                             | `requestId` + 数量なしの商品項目だけ。所有者・店舗・初期状態はAPIが確定 |
-| 出品の再送     | 毎回別Productを作成                                    | 同じ利用者・ID・内容は同じProduct。異なる内容は409                      |
-| Web購入request | 2つのpathで`buyerId` / `source`も送信可能              | 正規pathは本文`requestId`だけ。互換pathは`productId` + `requestId`だけ  |
-| 購入時の状態   | `available`から`sold`へ一度だけ変更                    | `available`から`sold`へ一度だけ変更                                     |
-| 店舗points     | 販売店舗へ100 points                                   | 出品店舗へ10、buyer店舗へ50、販売店舗へ100                              |
-| 店舗level      | 境界と表示計算が実装に直書き                           | 境界、最大Lv、最大到達後、表示値、丸めを共通契約として固定              |
-| Webアカウント  | emailで認証し、`name`を表示                            | `username`で認証し、`displayName`を表示。emailは最終schemaに持たない    |
+| 対象           | 現行`develop`                                        | 確定契約                                                                |
+| -------------- | ---------------------------------------------------- | ----------------------------------------------------------------------- |
+| Product        | `status: "available" \| "sold"`。物理`stock`は互換用 | 同じresponseを維持し、物理`stock`も削除                                 |
+| 一覧・詳細     | `status`を含み売り切れも公開。soft deleteは未接続    | `available` / `sold`を公開し、soft delete済みは除外                     |
+| 出品request    | 商品項目 + 必須`stock`。所有者・店舗も送信可能       | `requestId` + 数量なしの商品項目だけ。所有者・店舗・初期状態はAPIが確定 |
+| 出品の再送     | 毎回別Productを作成                                  | 同じ利用者・ID・内容は同じProduct。異なる内容は409                      |
+| Web購入request | 2つのpathで`buyerId` / `source`も送信可能            | 正規pathは本文`requestId`だけ。互換pathは`productId` + `requestId`だけ  |
+| 購入時の状態   | `stock`を1減らし互換triggerが`status`を同期          | `available`から`sold`へ一度だけ変更                                     |
+| 店舗points     | 販売店舗へ100 points                                 | 出品店舗へ10、buyer店舗へ50、販売店舗へ100                              |
+| 店舗level      | 境界と表示計算が実装に直書き                         | 境界、最大Lv、最大到達後、表示値、丸めを共通契約として固定              |
+| Webアカウント  | emailで認証し、`name`を表示                          | `username`で認証し、`displayName`を表示。emailは最終schemaに持たない    |
 
 DBの列・制約・移行規則は[`database.md`](./database.md)を参照してください。
 
